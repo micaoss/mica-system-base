@@ -1,6 +1,6 @@
 Package: mica-ca-trust
-Version: 20250419-mica3
-Source-Date-Epoch: 1794033281
+Version: 20250419+deb13u1-mica1
+Source-Date-Epoch: 1796155908
 Architecture: @ARCH@
 Maintainer: Mica OS <hi@micaos.dev>
 Section: admin

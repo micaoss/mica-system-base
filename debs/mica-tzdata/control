@@ -1,11 +1,11 @@
 Package: mica-tzdata
-Version: 2026c-mica3
-Source-Date-Epoch: 1794033281
+Version: 2026f-mica1
+Source-Date-Epoch: 1796155908
 Architecture: @ARCH@
 Maintainer: Mica OS <hi@micaos.dev>
 Section: localization
 Priority: optional
-Provides: tzdata (= 2026c-0+deb13u1)
+Provides: tzdata (= 2026f-0+deb13u1)
 Conflicts: tzdata
 Description: Time zones for Mica OS, as data
  /usr/share/zoneinfo of the pinned tzdata archive, carried as payload with no
