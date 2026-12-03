@@ -32,6 +32,7 @@ Building and publishing run on [mica-build-tools](https://github.com/micaoss/mic
 | `mica-wifi` | amd64, arm64 | a minimal `wpa_supplicant` |
 | `mica-wifi-ap` | amd64, arm64 | a minimal `hostapd` |
 | `mica-bluetooth` | all | the Bluetooth HCI attach and the pairing keys on STATE |
+| `mica-bluetooth-mini` | amd64, arm64, armhf | `mica-bluetooth` with a bluez of its own, compiled without udev, for either init |
 | `mica-tzdata` | all | the zoneinfo of the pinned `tzdata` |
 
 Each package carries the start-up files of its own services, for systemd and OpenRC.
@@ -208,10 +209,10 @@ and every archive is verified against its pin.
 Every package's version is its upstream's: `<upstream>-mica<N>`, the upstream being
 the lock row of what it builds, carries or wires in (`UPSTREAM` in `src/update.ts`): busybox
 for mica-busybox and mica-mdev, base-files (the Debian point release) for mica-system and
-mica-storage-ubi, systemd
-for mica-systemd and mica-systemd-boot, openrc, dropbear, bluez, hostapd, wpa_supplicant,
-ca-certificates and tzdata for theirs. A new upstream restarts at `-mica1`; a change of
-packaging, inputs or build moves `N`. No version carries an epoch. Each `debs/<package>/control`
+mica-storage-ubi, systemd for mica-systemd and mica-systemd-boot, openrc, dropbear, bluez
+(Debian's for mica-bluetooth, the upstream release for mica-bluetooth-mini), hostapd,
+wpa_supplicant, ca-certificates and tzdata for theirs. A new upstream restarts at `-mica1`;
+a change of packaging, inputs or build moves `N`. No version carries an epoch. Each `debs/<package>/control`
 declares its `Version` and `Source-Date-Epoch`, bumped together, and no package carries a
 commit or a release. The gate and every release compare each package with the latest release:
 the same version must record the same `mica.inputs` and rebuild to the published bytes; a

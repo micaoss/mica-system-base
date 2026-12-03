@@ -1,0 +1,27 @@
+Package: mica-bluetooth-mini
+Version: 5.88-mica1
+Source-Date-Epoch: 1794233519
+Architecture: @ARCH@
+Maintainer: Mica OS <hi@micaos.dev>
+Section: admin
+Priority: optional
+Depends: libc6, libglib2.0-0t64, libdbus-1-3, rfkill
+Provides: mica-bluetooth
+Conflicts: mica-bluetooth, bluez
+Description: Mica OS Bluetooth support, with a bluez of its own and no udev
+ mica-bluetooth, but with a bluez compiled here instead of Debian's, which
+ depends on udev, so this package also fits an OpenRC root where mica-mdev
+ keeps /dev.
+ .
+ The bluez part is /usr/libexec/bluetooth/bluetoothd and /usr/bin/btattach,
+ compiled from the upstream bluez release with the default plugins and without
+ udev, CUPS, OBEX, the command-line client or the monitor. bluetoothd loads
+ only GLib and libdbus; btattach loads only libc. The package also ships
+ bluez's D-Bus policy and activation file and bluetooth.service, enabled under
+ systemd as Debian's bluez enables it: wanted by bluetooth.target, with the
+ alias dbus-org.bluez.service. It has no bluetoothctl, so no readline.
+ .
+ The Mica OS part is mica-bluetooth's payload, unchanged: the generic
+ HCI-attach program /usr/lib/mica/hwinit-bt, the bind of /var/lib/bluetooth
+ from STATE, mica-bt and, under OpenRC, mica-bluetoothd, which runs
+ bluetoothd with -f /usr/lib/mica/bluetooth/main.conf.

@@ -61,6 +61,7 @@ is 3.6 MB.
 | `mica-wifi` | amd64, arm64 | option: a minimal `wpa_supplicant` from upstream hostap | libnl, libssl3t64, iw, rfkill |
 | `mica-wifi-ap` | amd64, arm64 | option: a minimal `hostapd` from upstream hostap, with ACS | libnl, libssl3t64, iw, rfkill |
 | `mica-bluetooth` | all | option: the HCI attach and the pairing keys on STATE | bluez, rfkill |
+| `mica-bluetooth-mini` | amd64, arm64, armhf | option: `mica-bluetooth` with a bluez of its own -- `bluetoothd` and `btattach` from the upstream release, without udev, CUPS, OBEX, the client or the monitor; provides and conflicts with `mica-bluetooth`, conflicts with Debian's `bluez`; the one an OpenRC root can carry | libglib2.0-0t64, libdbus-1-3, rfkill |
 | `mica-tzdata` | all | option: the zoneinfo of the pinned `tzdata`, as data | |
 
 Every package carries the start-up files of its own services, for both inits, and none of
@@ -301,8 +302,8 @@ update-rc.d (bluez) can still add an unowned link; the composer removes those at
 | SSH, dropbear's own | mica-ssh | `dropbear.service`, disabled by preset | `mica-dropbear`, in no runlevel | micad, after writing `/run/mica/dropbear.env` |
 | Wi-Fi station | mica-wifi | `wpa_supplicant@<if>.service`, the STATE bind of `/etc/wpa_supplicant`, the regulatory database reload | `mica-wifi-client`, in no runlevel | micad, after writing `/var/lib/mica/wifi/client.env`; at boot, `mica-units` while it is listed |
 | Wi-Fi access point | mica-wifi-ap | `hostapd@<if>.service`, the STATE bind of `/etc/hostapd` | `mica-wifi-ap`, in no runlevel | micad, after writing `/var/lib/mica/wifi/ap.env`; at boot, `mica-units` while it is listed |
-| Bluetooth HCI attach | mica-bluetooth | `mica-bt.service`, enabled, inert without `/etc/mica/bt.conf` | `mica-bt`, in no runlevel, starts nothing without `/etc/mica/bt.conf` | boot (systemd); the product links it into `default` (OpenRC) |
-| Bluetooth daemon | mica-bluetooth (bluez) | bluez's `bluetooth.service` with mica-bluetooth's drop-in, `var-lib-bluetooth.mount`, enabled | `mica-bluetoothd`, in `default`: the STATE bind, then bluetoothd | boot (systemd: where the adapter exists); micad stops it while Bluetooth is off |
+| Bluetooth HCI attach | mica-bluetooth or mica-bluetooth-mini | `mica-bt.service`, enabled, inert without `/etc/mica/bt.conf` | `mica-bt`, in no runlevel, starts nothing without `/etc/mica/bt.conf` | boot (systemd); the product links it into `default` (OpenRC) |
+| Bluetooth daemon | mica-bluetooth (Debian's bluez) or mica-bluetooth-mini (its own) | bluez's `bluetooth.service` with mica-bluetooth's drop-in, `var-lib-bluetooth.mount`, enabled | `mica-bluetoothd`, in `default`: the STATE bind, then bluetoothd | boot (systemd: where the adapter exists); micad stops it while Bluetooth is off |
 | Network time | mica-systemd, mica-openrc | timesyncd | `mica-ntpd`, in `default` | boot; micad restarts it for new servers |
 | micad, apid | mica-core's packages | their units | their scripts | their packages |
 | MQTT broker and bridge | mica-pkgs' packages | `mica-mqtt-broker.service`, `mica-mqttd.service`, reading `/var/lib/mica/mqtt/broker.toml` and `/var/lib/mica/mqtt/mqttd-device.env` | `mica-mqtt-broker`, `mica-mqttd` | micad; at boot, `mica-units` while they are listed |
@@ -436,7 +437,7 @@ such a line it exits 0.
 | Shell | `bash`; `/etc/profile.d/mica-shell.sh` colors its prompt and stays inert under busybox | `upstream` row |
 | Wi-Fi station | `mica-wifi` | pool |
 | Wi-Fi access point | `mica-wifi-ap` | pool |
-| Bluetooth | `mica-bluetooth` | pool; bluez is an `upstream` row |
+| Bluetooth | `mica-bluetooth`, or on either init `mica-bluetooth-mini` (Debian's bluez depends on udev, which mica-openrc conflicts with) | pool; Debian's bluez is an `upstream` row |
 | System tools | any of the **tools** section of `locks/upstream.pkgs`: `iproute2`, `iputils-ping`, `ethtool`, `tcpdump`, `curl`, `bind9-dnsutils`, `strace`, `lsof`, `htop`, `less`, `vim-tiny`, `pciutils`, `usbutils`, `i2c-tools`, `gpiod`, `can-utils`, `parted`, `rsync`, `jq`, ... | `upstream` rows |
 
 An option that is a Debian package, and every other Debian package a later stage installs,

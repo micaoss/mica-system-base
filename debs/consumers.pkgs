@@ -2,6 +2,7 @@
 # locks/packages.tsv; an entry that selects none is still selectable and installs
 # nothing by itself. Unknown names are refused.
 mica-bluetooth
+mica-bluetooth-mini
 mica-busybox
 mica-ca-trust
 mica-mdev

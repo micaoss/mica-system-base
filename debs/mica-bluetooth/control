@@ -1,11 +1,12 @@
 Package: mica-bluetooth
-Version: 5.82-mica5
-Source-Date-Epoch: 1794033281
+Version: 5.82-mica6
+Source-Date-Epoch: 1796322711
 Architecture: @ARCH@
 Maintainer: Mica OS <hi@micaos.dev>
 Section: admin
 Priority: optional
 Depends: bluez, rfkill
+Conflicts: mica-bluetooth-mini
 Description: Mica OS Bluetooth support
  The generic HCI-attach program /usr/lib/mica/hwinit-bt and the bind of
  /var/lib/bluetooth from the STATE partition, for either init.
@@ -32,3 +33,5 @@ Description: Mica OS Bluetooth support
  soft-blocked out of the box on the boards Mica OS targets.
  .
  Wi-Fi is mica-wifi and mica-wifi-ap; this package pulls bluez alone.
+ mica-bluetooth-mini ships the same payload with a bluez of its own, and the
+ two conflict.

@@ -37,7 +37,7 @@ test('armhf takes the amd64 inputs, and its own for its own packages', () => {
   expect(selectInputs(REPO, 'amd64').some(row => row.architecture === 'armhf')).toBe(false)
   const armhf = selectInputs(REPO, 'armhf')
   expect(armhf.filter(row => row.architecture !== 'armhf')).toEqual(selectInputs(REPO, 'amd64'))
-  expect(armhf.filter(row => row.architecture === 'armhf').map(row => row.name).sort()).toEqual(['openssh-client', 'openssh-server'])
+  expect(armhf.filter(row => row.architecture === 'armhf').map(row => row.name).sort()).toEqual(['libdbus-1-3', 'libdbus-1-dev', 'libgio-2.0-dev', 'libglib2.0-0t64', 'openssh-client', 'openssh-server'])
 })
 
 test('an input is pinned for the architectures that build the packages taking it', () => {
@@ -53,7 +53,7 @@ test('an input is pinned for the architectures that build the packages taking it
 describe('the package definitions', () => {
   test('every debs/<package> declares its architectures and has a control template named after it', () => {
     const packages = declared(REPO)
-    expect(packages.map(entry => entry.name)).toEqual(['mica-bluetooth', 'mica-busybox', 'mica-ca-trust', 'mica-mdev', 'mica-openrc', 'mica-openssh', 'mica-ssh', 'mica-storage-ubi', 'mica-sudo', 'mica-system', 'mica-systemd', 'mica-systemd-boot', 'mica-tzdata', 'mica-wifi', 'mica-wifi-ap'])
+    expect(packages.map(entry => entry.name)).toEqual(['mica-bluetooth', 'mica-bluetooth-mini', 'mica-busybox', 'mica-ca-trust', 'mica-mdev', 'mica-openrc', 'mica-openssh', 'mica-ssh', 'mica-storage-ubi', 'mica-sudo', 'mica-system', 'mica-systemd', 'mica-systemd-boot', 'mica-tzdata', 'mica-wifi', 'mica-wifi-ap'])
     for (const entry of packages)
       expect(readFileSync(join(REPO, 'debs', entry.name, 'control'), 'utf8')).toStartWith(`Package: ${entry.name}\n`)
     expect(packages.find(entry => entry.name === 'mica-busybox')).toMatchObject({ arches: ['amd64', 'arm64', 'armhf'], inputs: [], build: [], sources: ['busybox'] })
@@ -235,7 +235,7 @@ test('mica-storage-ubi stands in for e2fsprogs and fdisk on armhf only', () => {
 })
 
 // Each producer's mica-inputs declares what its Dockerfile builds from: its
-// package, the shared files it reads, and the lock rows of its inputs, build
+// package, the shared files it reads (another package's payload among them), and the lock rows of its inputs, build
 // closure and sources; mica-build-tools hashes it for every architecture built.
 test('every mica-inputs declares what its Dockerfile builds from', () => {
   for (const entry of declared(REPO)) {
@@ -243,7 +243,7 @@ test('every mica-inputs declares what its Dockerfile builds from', () => {
     expect(readDeclaration(REPO, `debs/${entry.name}`)).toEqual({
       dir: `debs/${entry.name}`,
       packages: [entry.name],
-      paths: [...(dockerfile.includes('debs/copyright') ? ['debs/copyright'] : []), ...(dockerfile.includes('from=payload') ? ['payload'] : [])],
+      paths: [...(dockerfile.includes('debs/copyright') ? ['debs/copyright'] : []), ...(dockerfile.includes('from=payload') ? ['payload'] : []), ...new Set([...dockerfile.matchAll(/\/in\/debs\/([a-z0-9-]+)\/payload\//g)].map(match => match[1]).filter(name => name !== entry.name).map(name => `debs/${name}/payload`))],
       sources: [...entry.inputs.map(input => `input.${input}`), ...(entry.build.length ? [`build.${entry.name}.*`] : []), ...entry.sources.map(source => `source.${source}`)],
       gits: [],
       images: [],
@@ -499,9 +499,12 @@ describe('the option packages\' OpenRC scripts', () => {
 describe('mica-bluetooth', () => {
   const payload = join(REPO, 'debs/mica-bluetooth/payload')
 
-  test('depends on bluez and rfkill', () => {
+  // mica-bluetooth-mini ships the same payload, which the pool gate allows only
+  // between packages that conflict with each other.
+  test('depends on bluez and rfkill, and conflicts with mica-bluetooth-mini', () => {
     const control = readFileSync(join(REPO, 'debs/mica-bluetooth/control'), 'utf8')
     expect(/^Depends: (.*)$/m.exec(control)?.[1]?.split(', ')).toEqual(['bluez', 'rfkill'])
+    expect(/^Conflicts: (.*)$/m.exec(control)?.[1]).toBe('mica-bluetooth-mini')
   })
 
   test('under systemd: the attach unit and the pairing-key bind, enabled as payload', () => {
@@ -536,6 +539,66 @@ describe('mica-bluetooth', () => {
       'ExecStart=/usr/libexec/bluetooth/bluetoothd -f /usr/lib/mica/bluetooth/main.conf',
     ])
     expect(readFileSync(join(payload, 'etc/init.d/mica-bluetoothd'), 'utf8')).toContain('command_args="-n -f /usr/lib/mica/bluetooth/main.conf"')
+  })
+})
+
+// mica-bluetooth with a bluez of its own: no udev, so an OpenRC root can carry it.
+// GLib and libdbus are the pinned Debian inputs of the target architecture,
+// unpacked into a sysroot, so armhf cross-compiles without installed build tools.
+describe('mica-bluetooth-mini', () => {
+  const dockerfile = (): string => readFileSync(join(REPO, 'debs/mica-bluetooth-mini/Dockerfile'), 'utf8')
+  const control = (): string => readFileSync(join(REPO, 'debs/mica-bluetooth-mini/control'), 'utf8')
+  const inputs = ['libdbus-1-3', 'libdbus-1-dev', 'libgio-2.0-dev', 'libglib2.0-0t64']
+
+  test('builds the pinned upstream bluez release from the inputs of each architecture', () => {
+    const { version, url } = selectSource(REPO, 'bluez')
+    expect(url).toBe(`https://www.kernel.org/pub/linux/bluetooth/bluez-${version}.tar.xz`)
+    expect(control()).toMatch(new RegExp(`^Version: ${version.replaceAll('.', '\\.')}-mica\\d+$`, 'm'))
+    expect(declared(REPO).find(entry => entry.name === 'mica-bluetooth-mini')).toMatchObject({ arches: ['amd64', 'arm64', 'armhf'], inputs, build: [], sources: ['bluez'] })
+    for (const arch of ['amd64', 'arm64', 'armhf'] as const) {
+      const pinned = selectInputs(REPO, arch).filter(row => row.architecture === arch).map(row => row.name)
+      expect(pinned).toEqual(expect.arrayContaining(inputs))
+    }
+    expect(dockerfile()).toContain('FROM --platform=${MICA_BUILD_PLATFORM} ${MICA_BUILD_C_IMAGE} AS build')
+    expect(dockerfile()).toContain('armhf) triplet=arm-linux-gnueabihf; host=--host=arm-linux-gnueabihf ;;')
+    expect(readFileSync(join(REPO, 'debs/consumers.pkgs'), 'utf8')).toMatch(/^mica-bluetooth-mini$/m)
+  })
+
+  // The headers it compiles against are the root's own GLib and libdbus.
+  test('compiles against the GLib and libdbus the root pins', () => {
+    for (const arch of ['amd64', 'arm64', 'armhf'] as const) {
+      const pinned = new Map(selectInputs(REPO, arch).filter(row => row.architecture === arch).map(row => [row.name, row.version]))
+      for (const [input, runtime] of [['libglib2.0-0t64', 'libglib2.0-0t64'], ['libgio-2.0-dev', 'libglib2.0-0t64'], ['libdbus-1-3', 'libdbus-1-3'], ['libdbus-1-dev', 'libdbus-1-3']] as const)
+        expect(pinned.get(input)).toBe(selectRuntime(REPO, arch, { kind: 'package', name: runtime })[0]!.version)
+    }
+  })
+
+  test('configures bluez without udev, CUPS, OBEX, the client or the monitor', () => {
+    expect(dockerfile()).toContain('--disable-udev --disable-cups --disable-obex --disable-client --disable-manpages --disable-monitor')
+  })
+
+  test('refuses a bluetoothd that loads anything but libc, GLib and libdbus, and a btattach that loads more than libc', () => {
+    expect(dockerfile()).toContain('*/bluetoothd) allowed=\'libc.so.6 libglib-2.0.so.0 libdbus-1.so.3\' ;; *) allowed=\'libc.so.6\' ;;')
+    expect(/^Depends: (.*)$/m.exec(control())?.[1]?.split(', ')).toEqual(['libc6', 'libglib2.0-0t64', 'libdbus-1-3', 'rfkill'])
+  })
+
+  // It ships paths of both, which the pool gate allows only between packages that
+  // conflict; mica-build-tools docs/spec/build-rules.md section 6 refuses Replaces.
+  test('stands in for mica-bluetooth and Debian\'s bluez', () => {
+    expect(/^Provides: (.*)$/m.exec(control())?.[1]).toBe('mica-bluetooth')
+    expect(/^Conflicts: (.*)$/m.exec(control())?.[1]?.split(', ')).toEqual(['mica-bluetooth', 'bluez'])
+    expect(control()).not.toMatch(/^Replaces:/m)
+  })
+
+  // mica-bluetooth's payload, unchanged, and bluez's files at Debian's paths, with
+  // bluetooth.service enabled as Debian's bluez enables it.
+  test('ships mica-bluetooth\'s payload and bluez at Debian\'s paths', () => {
+    expect(dockerfile()).toContain('cp -a /in/debs/mica-bluetooth/payload/. "$S/";')
+    expect(readFileSync(join(REPO, 'debs/mica-bluetooth-mini/mica-inputs'), 'utf8')).toMatch(/^path debs\/mica-bluetooth\/payload$/m)
+    for (const path of ['usr/libexec/bluetooth/bluetoothd', 'usr/bin/btattach', 'usr/share/dbus-1/system.d/bluetooth.conf', 'usr/share/dbus-1/system-services/org.bluez.service', 'usr/lib/systemd/system/bluetooth.service'])
+      expect(dockerfile()).toContain(`"$S/${path}"`)
+    expect(dockerfile()).toContain('ln -s /usr/lib/systemd/system/bluetooth.service "$S/etc/systemd/system/bluetooth.target.wants/bluetooth.service";')
+    expect(dockerfile()).toContain('ln -s /usr/lib/systemd/system/bluetooth.service "$S/etc/systemd/system/dbus-org.bluez.service";')
   })
 })
 

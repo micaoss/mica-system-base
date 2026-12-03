@@ -1,0 +1,8 @@
+# mica-inputs v1
+package mica-bluetooth-mini
+path debs/mica-bluetooth/payload
+source input.libdbus-1-3
+source input.libdbus-1-dev
+source input.libgio-2.0-dev
+source input.libglib2.0-0t64
+source source.bluez

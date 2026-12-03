@@ -44,6 +44,7 @@ const CHANGES = '_out/update-changes'
 // carries or wires in. A version is <that row's upstream version>-mica<N>.
 export const UPSTREAM: Record<string, string> = {
   'mica-bluetooth': 'bluez',
+  'mica-bluetooth-mini': 'source.bluez',
   'mica-busybox': 'source.busybox',
   'mica-ca-trust': 'input.ca-certificates',
   'mica-mdev': 'source.busybox',
@@ -268,6 +269,10 @@ async function pins(): Promise<void> {
   const latest: Record<string, () => Promise<Pin>> = {
     'source.systemd': async () => debianSource(await fetchIndex(`${mirror}/dists/${suite}/main/source/Sources.xz`), 'systemd', mirror),
     'source.test-kernel': async () => debianBinary(await fetchIndex(`${mirror}/dists/${suite}/main/binary-amd64/Packages.xz`), 'linux-image-cloud-amd64', mirror),
+    'source.bluez': async () => {
+      const version = latestListed(await fetchText('https://www.kernel.org/pub/linux/bluetooth/'), 'bluez-', '.tar.xz')
+      return version === sourceRow('source.bluez').version ? sourceRow('source.bluez') : download(`https://www.kernel.org/pub/linux/bluetooth/bluez-${version}.tar.xz`, version)
+    },
     'source.busybox': async () => {
       const version = latestListed(await fetchText('https://busybox.net/downloads/'), 'busybox-', '.tar.bz2')
       return version === sourceRow('source.busybox').version ? sourceRow('source.busybox') : download(`https://busybox.net/downloads/busybox-${version}.tar.bz2`, version)
