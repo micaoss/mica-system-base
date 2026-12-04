@@ -716,6 +716,20 @@ openrc-shutdown --poweroff now
 `,
   // The console option's login, for mica-getty to start agetty on ttyS0; nobody logs in.
   'usr/bin/login': '#!/bin/sh\nexit 1\n',
+  // A service that needs mica-dbus and calls the bus once, as bluetoothd does at its
+  // start, in the default runlevel.
+  'etc/init.d/boot-test-dbus': String.raw`#!/sbin/openrc-run
+depend() {
+    need mica-dbus
+}
+start() {
+    if dbus-send --system --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.GetId >/dev/null 2>&1; then
+        echo "boot-test: the bus at need mica-dbus: answers" >/dev/console
+    else
+        echo "boot-test: the bus at need mica-dbus: does not answer" >/dev/console
+    fi
+}
+`,
 }
 
 const BOOT_TEST_INIT = [
@@ -761,7 +775,8 @@ cp agent.pub root/usr/local/share/boot-test/agent.pub
 mkdir -p root/usr/share/factory/etc
 cp -a root/etc/shadow root/usr/share/factory/etc/shadow
 ln -sfn /run/mica/shadow root/etc/shadow
-chmod 0755 root/usr/local/bin/mica-deploy root/usr/local/bin/boot-test-logs root/usr/bin/login
+chmod 0755 root/usr/local/bin/mica-deploy root/usr/local/bin/boot-test-logs root/usr/bin/login root/etc/init.d/boot-test-dbus
+ln -s /etc/init.d/boot-test-dbus root/etc/runlevels/default/boot-test-dbus
 mke2fs -q -t ext4 -L root -d root root.img 768M
 # DATA as a device that already has a service account on STATE, for the boot to bind.
 mkdir -p data/state/accounts
@@ -855,6 +870,8 @@ const BOOT_TEST_EXPECT = [
   'mica-health: booted slot 0000000000000000000000000000000000000000000000000000000000000000 marked good',
   'mica-health: no failed units',
   'Unbinding DATA',
+  // A service that needs mica-dbus reaches the bus at its first start.
+  'boot-test: the bus at need mica-dbus: answers',
   // QEMU's user network: a DHCP lease on eth0 and its DNS server in /etc/resolv.conf.
   'inet 10.0.2.15/24',
   'boot-test: nameserver 10.0.2.3',

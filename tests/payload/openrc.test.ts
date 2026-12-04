@@ -112,6 +112,36 @@ describe('the power button under OpenRC', () => {
   })
 })
 
+// A service that needs mica-dbus connects at its first start: mica-dbus is started
+// once the bus answers a call, and fails when it never does.
+describe('mica-dbus', () => {
+  const SERVICE = resolve(import.meta.dir, '../../debs/mica-openrc/payload/etc/init.d/mica-dbus')
+  const bin = join(box.dir, 'dbus-bin')
+  const calls = join(box.dir, 'dbus-calls')
+  // dbus-send answers from its $READY-th call on; sleep returns at once.
+  fake(bin, 'dbus-send', 'echo "dbus-send $*" >> "$CALLS"\n[ "$(grep -c dbus-send "$CALLS")" -ge "$READY" ]')
+  fake(bin, 'sleep', 'exit 0')
+  const post = (ready: number): { code: number, out: string, calls: string[] } => {
+    writeFileSync(calls, '')
+    const ran = exec(['sh', '-c', `. ${SERVICE}; eerror() { echo "eerror $*"; }; start_post`], { PATH: `${bin}:${SYSTEM_PATH}`, CALLS: calls, READY: String(ready) })
+    return { ...ran, calls: readFileSync(calls, 'utf8').split('\n').filter(Boolean) }
+  }
+
+  test('is started once the bus answers', () => {
+    const ready = post(3)
+    expect(ready.code).toBe(0)
+    expect(ready.calls).toHaveLength(3)
+    expect(ready.calls[0]).toBe('dbus-send --system --print-reply --reply-timeout=2000 --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.GetId')
+  })
+
+  test('fails when the bus does not answer within 300 tries', () => {
+    const never = post(1000)
+    expect(never.code).toBe(1)
+    expect(never.calls).toHaveLength(300)
+    expect(never.out).toBe('eerror The system bus does not answer\n')
+  })
+})
+
 describe('mica-udhcpc', () => {
   const bin = join(box.dir, 'udhcpc-bin')
   const calls = join(box.dir, 'ip-calls')

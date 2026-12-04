@@ -1,6 +1,8 @@
 #!/sbin/openrc-run
 # The system bus, which micad answers on. Services that need it name mica-dbus:
-# dbus is Debian's own script's name, which this one does not replace.
+# dbus is Debian's own script's name, which this one does not replace. It is
+# started once the bus answers a call, so a service that needs it connects at its
+# first start; a bus that does not answer within 30 seconds fails the start.
 
 description="D-Bus system message bus"
 command=/usr/bin/dbus-daemon
@@ -15,4 +17,17 @@ start_pre() {
     checkpath -d -m 0755 -o messagebus:messagebus /run/dbus
     # The machine id dbus needs lives on DATA; the root is read-only.
     dbus-uuidgen --ensure
+}
+
+start_post() {
+    i=0
+    until dbus-send --system --print-reply --reply-timeout=2000 --dest=org.freedesktop.DBus \
+        /org/freedesktop/DBus org.freedesktop.DBus.GetId >/dev/null 2>&1; do
+        i=$((i + 1))
+        if [ "$i" -ge 300 ]; then
+            eerror "The system bus does not answer"
+            return 1
+        fi
+        sleep 0.1
+    done
 }
