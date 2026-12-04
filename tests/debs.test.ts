@@ -524,6 +524,8 @@ describe('mica-bluetooth', () => {
     }
     expect(readdirSync(join(payload, 'etc/runlevels'))).toEqual(['default'])
     expect(readdirSync(join(payload, 'etc/runlevels/default'))).toEqual(['mica-bluetoothd'])
+    // bluetoothd's first lines go to the system log, so it starts after the logger.
+    expect(readFileSync(join(payload, 'etc/init.d/mica-bluetoothd'), 'utf8')).toMatch(/^\s+use logger$/m)
     expect(readlinkSync(join(payload, 'etc/runlevels/default/mica-bluetoothd'))).toBe('/etc/init.d/mica-bluetoothd')
     expect(readFileSync(join(payload, 'etc/init.d/mica-bluetoothd'), 'utf8')).toContain('/mnt/data/state/bluetooth /var/lib/bluetooth')
   })

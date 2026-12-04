@@ -2,7 +2,7 @@
 // rc-service, rc-status and openrc-shutdown; the power button's acpid action; mica-udhcpc against a fake ip, and the metric
 // mica-wifi-client hands it; mica-ntpd's
 // servers.
-import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { exec, fake, sandbox, SYSTEM_PATH } from './harness.ts'
@@ -84,6 +84,31 @@ describe('the power button under OpenRC', () => {
     writeFileSync(calls, '')
     expect(exec(['sh', power], { PATH: SYSTEM_PATH, CALLS: calls }).code).toBe(0)
     expect(readFileSync(calls, 'utf8')).toBe('mica-init poweroff\n')
+  })
+
+  // busybox acpid gives up without an input event device, and supervise-daemon with
+  // it: a machine without one starts no acpid and reports nothing failed.
+  test('mica-acpid starts acpid only where an input event device exists', () => {
+    const input = join(box.dir, 'input')
+    const script = join(box.dir, 'mica-acpid')
+    writeFileSync(script, readFileSync(SERVICE, 'utf8').replaceAll('/dev/input', input))
+    const calls = join(box.dir, 'acpid-calls')
+    const start = (): string => {
+      writeFileSync(calls, '')
+      const stubs = 'einfo() { echo "einfo $*" >> "$CALLS"; }; default_start() { echo "$command_args" >> "$CALLS"; }'
+      expect(exec(['sh', '-c', `. ${script}; ${stubs}; start`], { PATH: SYSTEM_PATH, CALLS: calls }).code).toBe(0)
+      return readFileSync(calls, 'utf8')
+    }
+    const none = `einfo No ${input}/event*; no power button to watch\n`
+    rmSync(input, { recursive: true, force: true })
+    expect(start()).toBe(none)
+    mkdirSync(input)
+    expect(start()).toBe(none)
+    // A file that is not a character device is no input device either.
+    writeFileSync(join(input, 'event0'), '')
+    expect(start()).toBe(none)
+    symlinkSync('/dev/null', join(input, 'event1'))
+    expect(start()).toBe('acpid -d -c /usr/lib/mica/acpi -a /usr/lib/mica/acpi/actions\n')
   })
 })
 

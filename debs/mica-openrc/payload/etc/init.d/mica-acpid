@@ -2,7 +2,9 @@
 # The power button: busybox acpid reads the input devices' key events and, for the
 # power key (ACPI's PWRF), runs /usr/lib/mica/acpi/power, a clean poweroff -- a
 # cloud's stop request (GCE) is that button. It opens the input devices when it
-# starts, so it comes after mdev has loaded their drivers and made their nodes.
+# starts, so it comes after mdev has loaded their drivers and made their nodes. A
+# machine without any /dev/input/event* has no button to watch: the service starts
+# no acpid, as mica-watchdog starts no feeder without a watchdog.
 
 description="The power button, by acpid"
 command=/usr/bin/busybox
@@ -13,4 +15,15 @@ error_logger="busybox logger -t mica-acpid"
 depend() {
     need dev
     after mica-mdev
+}
+
+start() {
+    for event in /dev/input/event*; do
+        if [ -c "$event" ]; then
+            default_start
+            return
+        fi
+    done
+    einfo "No /dev/input/event*; no power button to watch"
+    return 0
 }

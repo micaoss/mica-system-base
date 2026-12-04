@@ -13,6 +13,7 @@ respawn_delay=2
 
 depend() {
     need mica-dbus mica-mounts
+    use logger
     after mica-bt
 }
 
