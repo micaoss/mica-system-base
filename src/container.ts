@@ -712,6 +712,10 @@ fi
   echo "boot-test: log files: $(cd /var/log && ls messages* | tr '\n' ' ')"
   echo "boot-test: log KiB: $(du -ck /var/log/messages* | tail -n 1 | cut -f 1)"
 } >/dev/console 2>&1
+# A process of no service, in the root cgroup, its cwd /var/tmp and a file there open
+# for writing, alive at the shutdown.
+setsid sh -c 'echo $$ >/sys/fs/cgroup/cgroup.procs; cd /var/tmp && exec sleep 100000 3>/var/tmp/boot-test-holder' </dev/null >/dev/null 2>&1 &
+sleep 1
 openrc-shutdown --poweroff now
 `,
   // The console option's login, for mica-getty to start agetty on ttyS0; nobody logs in.
@@ -1191,6 +1195,12 @@ async function bootTest(argv: string[]): Promise<number> {
     const first = /^boot-test: syslogd: \S*busybox syslogd -n -O \/var\/log\/messages -s (\d+) -b 3 -l 7 $/m.exec(log)?.[1]
     if (!first || Number(first) < 3500 || Number(first) > 4096)
       fail(`the first boot's syslogd does not keep the log on DATA with a cap near 16 MiB: ${first ?? 'no syslogd line'} (_out/boot-test.log)`)
+    // The first shutdown has nothing holding DATA; the second has the stand-in's
+    // holder, named, ended, and DATA still left read-only.
+    if (log.includes('mica-mounts: '))
+      fail('the first shutdown names a process holding DATA (_out/boot-test.log)')
+    if (!/^mica-mounts: \d+ sleep ppid=\d+ holds \/var\/tmp$/m.test(second) || !/Unbinding DATA[\s\S]{0,200}?EXT4-fs \(\w+\): re-mounted [0-9a-f-]+ ro\./.test(second))
+      fail('the second shutdown does not name the holder of /var/tmp, or does not leave DATA read-only (_out/boot-test-2.log)')
     for (const line of ['boot-test: previous boot markers: 1', 'boot-test: this boot markers: 0', 'boot-test: ring markers after a restart: 1', 'syslogd -n -O /var/log/messages -s 2048 -b 3 -l 7 -R 10.0.2.2:5514 -L ', 'boot-test: log files: messages messages.0 messages.1 messages.2 ', 'mica-health: no failed units', 'Unbinding DATA']) {
       if (!second.includes(line))
         fail(`the second boot's serial log lacks: ${line} (_out/boot-test-2.log)`)

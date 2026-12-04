@@ -7,9 +7,16 @@
 # (/usr/local/etc, mica-unit's); the var tree, then /var/lib/mica on it; /root and
 # /home. Then the tmpfiles entries (mica-system's
 # /etc/tmpfiles.d). Stopped at shutdown, the binds come down in reverse and DATA is
-# left read-only.
+# left read-only. Before that, every process that still holds DATA -- a cwd, a root
+# or an open file on one of the binds or on /mnt/data -- is named on the console and
+# in the log, sent TERM, and after up to 5 seconds KILL; PID 1, this script and its
+# ancestors excepted. A bind that does not come down, or DATA not left read-only,
+# fails the stop.
 
 description="Bind DATA into the root and seed it"
+
+# The binds, in the order they come down.
+unbinds="/home /root /var/lib/mica /var /usr/local/etc /etc/hostname /srv /mica/containers /mica"
 
 depend() {
     need mica-data-layout
@@ -95,12 +102,67 @@ start() {
     eend $?
 }
 
+# holders: "<pid> <comm> ppid=<ppid> holds <path>" for each process with a cwd, a
+# root or an open file on what of DATA is mounted, the first such path it holds.
+holders() {
+    mounted=
+    for target in $unbinds /mnt/data; do
+        mountinfo -q "$target" && mounted="$mounted $target"
+    done
+    [ -n "$mounted" ] || return 0
+    keep=" 1 $$ "
+    pid=$$
+    while pid=$(awk '/^PPid:/ { print $2 }' "/proc/$pid/status" 2>/dev/null) && [ -n "$pid" ] && [ "$pid" -gt 1 ]; do
+        keep="$keep$pid "
+    done
+    for dir in /proc/[0-9]*; do
+        pid=${dir##*/}
+        case "$keep" in *" $pid "*) continue ;; esac
+        for held in "$dir/cwd" "$dir/root" "$dir"/fd/*; do
+            path=$(readlink "$held" 2>/dev/null) || continue
+            for target in $mounted; do
+                case "$path" in "$target" | "$target"/*) ;; *) continue ;; esac
+                echo "$pid $(cat "$dir/comm" 2>/dev/null) ppid=$(awk '/^PPid:/ { print $2 }' "$dir/status" 2>/dev/null) holds $path"
+                continue 3
+            done
+        done
+    done
+}
+
+# quiesce: TERM to the processes holding DATA, then KILL to those left after 5
+# seconds; each named first. As systemd's shutdown does before it releases DATA.
+quiesce() {
+    found=$(holders)
+    [ -n "$found" ] || return 0
+    echo "$found" | while read -r line; do
+        echo "mica-mounts: $line"
+        logger -t mica-mounts "$line" 2>/dev/null
+    done
+    signal=TERM
+    for wait in 50 20; do
+        kill -s "$signal" $(echo "$found" | cut -d' ' -f1) 2>/dev/null
+        i=0
+        while [ "$i" -lt "$wait" ]; do
+            found=$(holders)
+            [ -n "$found" ] || return 0
+            sleep 0.1
+            i=$((i + 1))
+        done
+        signal=KILL
+    done
+}
+
 stop() {
+    quiesce
     ebegin "Unbinding DATA"
-    for target in /home /root /var/lib/mica /var /usr/local/etc /etc/hostname /srv /mica/containers /mica; do
-        mountinfo -q "$target" && umount -n "$target"
+    result=0
+    for target in $unbinds; do
+        mountinfo -q "$target" || continue
+        umount -n "$target" || result=1
     done
     sync
-    mountinfo -q /mnt/data && mount -n -o remount,ro /mnt/data
-    eend 0
+    if mountinfo -q /mnt/data; then
+        mount -n -o remount,ro /mnt/data || result=1
+    fi
+    eend "$result"
 }

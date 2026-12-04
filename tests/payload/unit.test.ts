@@ -1,7 +1,7 @@
 // mica-unit, the user's services on DATA state: mica-systemd's against a fake
 // systemctl over a fixture unit directory, mica-openrc's against a fake rc-service
 // over a fixture /usr/local/etc; mica-local and mica-mounts' bind of that directory.
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { exec, fake, sandbox, SYSTEM_PATH, SYSTEMD_PAYLOAD } from './harness.ts'
@@ -221,12 +221,97 @@ describe('mica-mounts', () => {
     expect(calls(c)).toContain(`bind ${state} /usr/local/etc`)
     for (const leaf of ['init.d', 'conf.d', 'enabled'])
       expect(statSync(join(state, leaf)).isDirectory()).toBe(true)
-    expect(text).toMatch(/for target in [^;]*\/var \/usr\/local\/etc \/etc\/hostname/)
+    expect(text).toMatch(/^unbinds="[^"]*\/var \/usr\/local\/etc \/etc\/hostname/m)
     // /run/mica/hosts is written once the persisted hostname is applied, before the
     // services after mica-mounts resolve a name.
     const order = calls(c)
     expect(order.indexOf('mica-hosts')).toBe(order.indexOf('hostname -F /etc/hostname') + 1)
     // The accounts are bound next, before the user's services and the var tree.
     expect(order.indexOf('mica-accounts build')).toBe(order.indexOf('mica-hosts') + 1)
+  })
+
+  // At shutdown: the processes holding DATA named, TERM, KILL to what is left, then
+  // the unbinds; a bind that stays, or DATA not left read-only, fails the stop.
+  describe('stop', () => {
+    const c = newCase('mounts-stop', 'rc-service')
+    const proc = join(c.dir, 'proc')
+    const script = join(c.dir, 'mica-mounts-stop')
+    writeFileSync(script, readFileSync(join(OPENRC_PAYLOAD, 'etc/init.d/mica-mounts'), 'utf8').replaceAll('/proc/', `${proc}/`))
+    // A process: its comm, parent, cwd and open files (symbolic links, as in /proc).
+    const process = (pid: number, comm: string, ppid: number, cwd: string, fds: string[] = []): void => {
+      const dir = join(proc, String(pid))
+      mkdirSync(join(dir, 'fd'), { recursive: true })
+      writeFileSync(join(dir, 'comm'), `${comm}\n`)
+      writeFileSync(join(dir, 'status'), `Name:\t${comm}\nPPid:\t${ppid}\n`)
+      symlinkSync(cwd, join(dir, 'cwd'))
+      symlinkSync('/', join(dir, 'root'))
+      fds.forEach((target, fd) => symlinkSync(target, join(dir, 'fd', String(fd))))
+    }
+    // /var, /var/lib/mica and /mnt/data are mounted; kill records and ends a process
+    // unless it ignores TERM (stubborn); umount and mount fail as $FAIL says.
+    const stubs = [
+      'mountinfo() { [ "$1" = -q ] && shift; case " /var /var/lib/mica /mnt/data " in *" $1 "*) return 0 ;; esac; return 1; }',
+      'kill() { echo "kill $*" >> "$CALLS"; signal=$2; shift 2; for pid; do [ "$signal" = TERM ] && [ "$(cat "$PROC/$pid/comm")" = stubborn ] && continue; rm -rf "${PROC:?}/$pid"; done; }',
+      'umount() { echo "umount $*" >> "$CALLS"; [ "$FAIL" != umount ]; }',
+      'mount() { echo "mount $*" >> "$CALLS"; [ "$FAIL" != mount ]; }',
+      'logger() { echo "logger $*" >> "$CALLS"; }',
+      'sleep() { :; }; sync() { :; }; ebegin() { echo "ebegin $*"; }; eend() { echo "eend $*"; return "$1"; }',
+    ].join('\n')
+    const stop = (fail = ''): { code: number, out: string } => {
+      writeFileSync(c.calls, '')
+      return exec(['sh', '-c', `. ${script}\n${stubs}\nstop`], { PATH: SYSTEM_PATH, CALLS: c.calls, PROC: proc, FAIL: fail })
+    }
+    const reset = (): void => {
+      rmSync(proc, { recursive: true, force: true })
+      mkdirSync(proc)
+      process(1, 'init', 0, '/var')
+      process(50, 'idle', 1, '/', ['/dev/null', '/srv/file', '/varnish'])
+    }
+
+    test('with no holder: no line, no signal, the binds down, DATA read-only', () => {
+      reset()
+      expect(stop()).toEqual({ code: 0, out: 'ebegin Unbinding DATA\neend 0\n' })
+      expect(calls(c)).toEqual(['umount -n /var/lib/mica', 'umount -n /var', 'mount -n -o remount,ro /mnt/data'])
+    })
+
+    test('names each holder, TERMs them, KILLs what stays, then unbinds', () => {
+      reset()
+      process(60, 'sleep', 1, '/var/tmp', ['/dev/null', '/var/tmp/held'])
+      process(61, 'writer', 50, '/', ['/mnt/data/var/log/x (deleted)'])
+      process(62, 'stubborn', 1, '/', ['/var/lib/mica/state'])
+      const ran = stop()
+      expect(ran.code).toBe(0)
+      expect(ran.out).toBe([
+        'mica-mounts: 60 sleep ppid=1 holds /var/tmp',
+        'mica-mounts: 61 writer ppid=50 holds /mnt/data/var/log/x (deleted)',
+        'mica-mounts: 62 stubborn ppid=1 holds /var/lib/mica/state',
+        'ebegin Unbinding DATA',
+        'eend 0',
+        '',
+      ].join('\n'))
+      expect(calls(c)).toEqual([
+        'logger -t mica-mounts 60 sleep ppid=1 holds /var/tmp',
+        'logger -t mica-mounts 61 writer ppid=50 holds /mnt/data/var/log/x (deleted)',
+        'logger -t mica-mounts 62 stubborn ppid=1 holds /var/lib/mica/state',
+        'kill -s TERM 60 61 62',
+        'kill -s KILL 62',
+        'umount -n /var/lib/mica',
+        'umount -n /var',
+        'mount -n -o remount,ro /mnt/data',
+      ])
+    })
+
+    test('spares PID 1 and its own ancestors', () => {
+      reset()
+      // The shell that runs stop is a process too, holding /var here.
+      const ran = exec(['sh', '-c', `. ${script}\n${stubs}\nmkdir -p "$PROC/$$/fd" && ln -s /var "$PROC/$$/cwd" && echo comm > "$PROC/$$/comm" && printf 'PPid:\\t1\\n' > "$PROC/$$/status" && holders`], { PATH: SYSTEM_PATH, CALLS: c.calls, PROC: proc })
+      expect(ran).toEqual({ code: 0, out: '' })
+    })
+
+    test('a bind that stays, or DATA not read-only, fails the stop', () => {
+      reset()
+      expect(stop('umount')).toEqual({ code: 1, out: 'ebegin Unbinding DATA\neend 1\n' })
+      expect(stop('mount')).toEqual({ code: 1, out: 'ebegin Unbinding DATA\neend 1\n' })
+    })
   })
 })
