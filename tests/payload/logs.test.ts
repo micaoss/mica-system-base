@@ -135,6 +135,25 @@ describe('mica-syslogd-args', () => {
     for (const text of ['need mica-kernfs', 'after mica-mounts', 'provide logger', 'command_args=$(/usr/lib/mica/mica-syslogd-args)', 'busybox logger -t mica-boot "boot $(cat /proc/sys/kernel/random/boot_id)"'])
       expect(init).toContain(text)
   })
+
+  test('mica-syslogd keeps the RAM ring\'s lines when it stops, and only a RAM ring\'s', () => {
+    const bin = join(box.dir, 'carry-bin')
+    const run = join(box.dir, 'carry-run')
+    const shm = join(box.dir, 'carry-shm')
+    fake(bin, 'logread', 'echo "line $COUNT"')
+    const init = copy(join(OPENRC, 'etc/init.d/mica-syslogd'), 'mica-syslogd', { '/proc/sysvipc/shm': shm, '/run/mica-syslogd': run, '/usr/bin/logread': join(bin, 'logread') })
+    const stop = (count: string): number => exec(['sh', '-c', '. "$1" && stop_pre', 'stop', init], { PATH: SYSTEM_PATH, COUNT: count }).code
+    writeFileSync(shm, '       key      shmid perms\n 1095648583          3   644\n')
+    expect(stop('1')).toBe(0)
+    expect(readFileSync(join(run, 'carried'), 'utf8')).toBe('line 1\n')
+    // logread prints the kept lines too, so the next stop replaces them.
+    expect(stop('2')).toBe(0)
+    expect(readFileSync(join(run, 'carried'), 'utf8')).toBe('line 2\n')
+    // On DATA, the files stay; nothing is kept.
+    writeFileSync(shm, '       key      shmid perms\n         0          3   644\n')
+    expect(stop('3')).toBe(0)
+    expect(readFileSync(join(run, 'carried'), 'utf8')).toBe('line 2\n')
+  })
 })
 
 describe('logread', () => {
@@ -146,15 +165,26 @@ describe('logread', () => {
   fake(bin, 'tail', 'echo "tail $*"')
   const script = join(OPENRC, 'usr/bin/logread')
   const read = (...args: string[]): { code: number, out: string } =>
-    exec(['sh', script, ...args], { PATH: `${bin}:${SYSTEM_PATH}`, MICA_LOG_DIR: log, MICA_SYSVIPC_SHM: shm })
+    exec(['sh', script, ...args], { PATH: `${bin}:${SYSTEM_PATH}`, MICA_LOG_DIR: log, MICA_SYSVIPC_SHM: shm, MICA_SYSLOGD_CARRIED: join(box.dir, 'carried') })
   mkdirSync(log)
 
   test('with the ring, busybox logread; -b cuts at the boot markers', () => {
     writeFileSync(shm, '       key      shmid perms\n 1095648583          3   644\n')
     expect(read().out).toBe('ring \na\nx mica-boot: boot one\nb\nx mica-boot: boot two\nc\n')
-    expect(read('-f').out.split('\n')[0]).toBe('ring -f')
+    expect(read('-f').out.split('\n')[0]).toBe('ring -F')
     expect(read('-b', '0').out).toBe('x mica-boot: boot two\nc\n')
     expect(read('-b', '-1').out).toBe('x mica-boot: boot one\nb\n')
+  })
+
+  test('the lines kept from earlier rings come first; a restart\'s marker does not split the boot', () => {
+    writeFileSync(shm, '       key      shmid perms\n 1095648583          3   644\n')
+    writeFileSync(join(box.dir, 'carried'), 'x mica-boot: boot two\nearly\nx mica-boot: boot two\nlater\n')
+    expect(read().out).toBe('x mica-boot: boot two\nearly\nx mica-boot: boot two\nlater\nring \na\nx mica-boot: boot one\nb\nx mica-boot: boot two\nc\n')
+    expect(read('-F').out.split('\n').slice(0, 5)).toEqual(['x mica-boot: boot two', 'early', 'x mica-boot: boot two', 'later', 'ring -F'])
+    writeFileSync(join(box.dir, 'carried'), 'x mica-boot: boot one\nearly\n')
+    expect(read('-b', '0').out).toBe('x mica-boot: boot two\nc\n')
+    expect(read('-b', '-1').out).toBe('x mica-boot: boot one\nearly\nring \na\nx mica-boot: boot one\nb\n')
+    rmSync(join(box.dir, 'carried'))
   })
 
   test('without it, the files on DATA oldest first, then what comes to messages', () => {

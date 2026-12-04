@@ -2,7 +2,10 @@
 # The system log: busybox syslogd with the log settings (mica-syslogd-args) -- in a
 # RAM ring, or on DATA in /var/log/messages and its rotations, and forwarded to a
 # collector when one is set. Read with `logread`. Each start logs a boot marker
-# (mica-boot), which `logread -b` splits the log at.
+# (mica-boot, with the boot id), which `logread -b` splits the log at where the id
+# changes. A RAM ring goes with syslogd when it stops (a restart starts an empty
+# one), so stop keeps the log read so far in /run/mica-syslogd/carried, which
+# logread prints before the ring.
 
 description="System log"
 command=/usr/bin/busybox
@@ -19,6 +22,14 @@ start_pre() {
         command_args=$(/usr/lib/mica/mica-syslogd-args)
 }
 
+stop_pre() {
+    if awk '$1 == 1095648583 { found = 1 } END { exit !found }' /proc/sysvipc/shm 2>/dev/null; then
+        mkdir -p /run/mica-syslogd &&
+            /usr/bin/logread | tail -n 10000 >/run/mica-syslogd/carried.new &&
+            mv /run/mica-syslogd/carried.new /run/mica-syslogd/carried
+    fi
+    return 0
+}
 start_post() {
     i=0
     while [ ! -S /dev/log ] && [ "$i" -lt 50 ]; do

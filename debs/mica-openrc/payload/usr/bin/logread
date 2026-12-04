@@ -1,14 +1,16 @@
 #!/bin/sh
 # logread for mica-syslogd, whichever way it keeps the log: busybox logread while
 # syslogd has its RAM ring (SysV shared memory key 0x414e4547), the files on DATA
-# otherwise (/var/log/messages.2 .. .0, then messages).
+# otherwise (/var/log/messages.2 .. .0, then messages). Before the ring, the lines
+# mica-syslogd kept from the rings of its earlier starts this boot.
 #   logread        the whole log
 #   logread -f     the whole log, then what comes (-F as -f)
-#   logread -b 0   this boot's part: from the last mica-boot marker mica-syslogd logs
-#   logread -b -1  the previous boot's part: from the marker before it to the last
+#   logread -b 0   this boot's part: from the first mica-boot marker with this boot's id
+#   logread -b -1  the previous boot's part: the boot id before it
 set -eu
 log=${MICA_LOG_DIR:-/var/log}
 shm=${MICA_SYSVIPC_SHM:-/proc/sysvipc/shm}
+carried=${MICA_SYSLOGD_CARRIED:-/run/mica-syslogd/carried}
 
 usage() {
     echo "usage: logread [-f | -b 0 | -b -1]" >&2
@@ -32,6 +34,10 @@ ring() {
     [ -r "$shm" ] && awk '$1 == 1095648583 { found = 1 } END { exit !found }' "$shm"
 }
 
+kept() {
+    [ ! -f "$carried" ] || cat "$carried"
+}
+
 files() {
     for name in messages.2 messages.1 messages.0 messages; do
         [ ! -f "$log/$name" ] || cat "$log/$name"
@@ -39,17 +45,23 @@ files() {
 }
 
 if [ -n "$follow" ]; then
-    if ring; then exec busybox logread -f; fi
+    if ring; then
+        kept
+        exec busybox logread -F
+    fi
     files
     exec tail -n 0 -F "$log/messages"
 fi
 if [ -z "$boot" ]; then
-    if ring; then exec busybox logread; fi
+    if ring; then
+        kept
+        exec busybox logread
+    fi
     files
     exit 0
 fi
-{ if ring; then busybox logread; else files; fi; } |
+{ if ring; then kept && busybox logread; else files; fi; } |
     awk -v want="$boot" '
-        / mica-boot: boot / { previous = current; current = "" }
+        / mica-boot: boot / && $NF != id { previous = current; current = ""; id = $NF }
         { current = current $0 ORS }
         END { printf "%s", (want == "-1" ? previous : current) }'

@@ -676,7 +676,8 @@ const BOOT_TEST_OVERLAY: Record<string, string> = {
     '',
   ].join('\n'),
   // The log checks. The first boot logs a marker in the image's settings (the log on
-  // DATA); the second finds it in the previous boot, then sets the smallest cap and a
+  // DATA); the second finds it in the previous boot, keeps the log in RAM and finds a
+  // line of this boot after a restart of syslogd, then sets the smallest cap and a
   // collector on the host (10.0.2.2, QEMU's user network), floods the log past the cap
   // and powers off.
   'usr/local/bin/boot-test-logs': String.raw`#!/bin/sh
@@ -696,6 +697,11 @@ fi
   echo "boot-test: previous boot markers: $(logread -b -1 | grep -c first-boot-marker)"
   echo "boot-test: this boot markers: $(logread -b 0 | grep -c first-boot-marker)"
   mkdir -p /var/lib/mica/log
+  printf 'LOG_PERSISTENT=no\n' >/var/lib/mica/log/log.env
+  rc-service mica-syslogd restart >/dev/null 2>&1
+  busybox logger -t boot-test ring-marker
+  rc-service mica-syslogd restart >/dev/null 2>&1
+  echo "boot-test: ring markers after a restart: $(logread -b 0 | grep -c ring-marker)"
   printf 'LOG_MAX_KIB=8192\nLOG_REMOTE=10.0.2.2:5514\n' >/var/lib/mica/log/log.env
   rc-service mica-syslogd restart >/dev/null 2>&1
   syslogd
@@ -1168,7 +1174,7 @@ async function bootTest(argv: string[]): Promise<number> {
     const first = /^boot-test: syslogd: \S*busybox syslogd -n -O \/var\/log\/messages -s (\d+) -b 3 -l 7 $/m.exec(log)?.[1]
     if (!first || Number(first) < 3500 || Number(first) > 4096)
       fail(`the first boot's syslogd does not keep the log on DATA with a cap near 16 MiB: ${first ?? 'no syslogd line'} (_out/boot-test.log)`)
-    for (const line of ['boot-test: previous boot markers: 1', 'boot-test: this boot markers: 0', 'syslogd -n -O /var/log/messages -s 2048 -b 3 -l 7 -R 10.0.2.2:5514 -L ', 'boot-test: log files: messages messages.0 messages.1 messages.2 ', 'mica-health: no failed units', 'Unbinding DATA']) {
+    for (const line of ['boot-test: previous boot markers: 1', 'boot-test: this boot markers: 0', 'boot-test: ring markers after a restart: 1', 'syslogd -n -O /var/log/messages -s 2048 -b 3 -l 7 -R 10.0.2.2:5514 -L ', 'boot-test: log files: messages messages.0 messages.1 messages.2 ', 'mica-health: no failed units', 'Unbinding DATA']) {
       if (!second.includes(line))
         fail(`the second boot's serial log lacks: ${line} (_out/boot-test-2.log)`)
     }
