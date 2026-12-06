@@ -9,9 +9,10 @@
 # /etc/tmpfiles.d). Stopped at shutdown, the binds come down in reverse and DATA is
 # left read-only. Before that, every process that still holds DATA -- a cwd, a root
 # or an open file on one of the binds or on /mnt/data -- is named on the console and
-# in the log, sent TERM, and after up to 5 seconds KILL; PID 1, this script and its
-# ancestors excepted. A bind that does not come down, or DATA not left read-only,
-# fails the stop.
+# in the log, and sent TERM with its parents (a supervisor would start it again),
+# then KILL; PID 1, this script and its ancestors excepted. Each signal is given
+# seconds, not rounds, so the stop ends in time whatever the holders do. A bind
+# that does not come down, or DATA not left read-only, fails the stop.
 
 description="Bind DATA into the root and seed it"
 
@@ -102,54 +103,94 @@ start() {
     eend $?
 }
 
-# holders: "<pid> <comm> ppid=<ppid> holds <path>" for each process with a cwd, a
-# root or an open file on what of DATA is mounted, the first such path it holds.
+# ppid <pid>: its parent's pid.
+ppid() {
+    awk '/^PPid:/ { print $2 }' "/proc/$1/status" 2>/dev/null
+}
+
+# now: whole seconds since boot.
+now() {
+    read -r up _ </proc/uptime && echo "${up%%.*}"
+}
+
+# lineage: " 1 <this script> <its ancestors> ", the processes never signalled.
+lineage() {
+    line=" 1 $$ "
+    pid=$$
+    while pid=$(ppid "$pid") && [ -n "$pid" ] && [ "$pid" -gt 1 ]; do
+        line="$line$pid "
+    done
+    echo "$line"
+}
+
+# holders: "<pid> <path>" for each process with a cwd, a root or an open file on what
+# of DATA is mounted, the first such path it holds; PID 1, this script and its
+# ancestors left out. One listing of /proc, so a round costs the same on any board.
 holders() {
     mounted=
     for target in $unbinds /mnt/data; do
         mountinfo -q "$target" && mounted="$mounted $target"
     done
     [ -n "$mounted" ] || return 0
-    keep=" 1 $$ "
-    pid=$$
-    while pid=$(awk '/^PPid:/ { print $2 }' "/proc/$pid/status" 2>/dev/null) && [ -n "$pid" ] && [ "$pid" -gt 1 ]; do
-        keep="$keep$pid "
-    done
-    for dir in /proc/[0-9]*; do
-        pid=${dir##*/}
-        case "$keep" in *" $pid "*) continue ;; esac
-        for held in "$dir/cwd" "$dir/root" "$dir"/fd/*; do
-            path=$(readlink "$held" 2>/dev/null) || continue
-            for target in $mounted; do
-                case "$path" in "$target" | "$target"/*) ;; *) continue ;; esac
-                echo "$pid $(cat "$dir/comm" 2>/dev/null) ppid=$(awk '/^PPid:/ { print $2 }' "$dir/status" 2>/dev/null) holds $path"
-                continue 3
-            done
-        done
-    done
+    keep=$(lineage)
+    ls -l /proc/[0-9]*/cwd /proc/[0-9]*/root /proc/[0-9]*/fd 2>/dev/null |
+        awk -v mounted="$mounted" -v keep="$keep" '
+            BEGIN { n = split(mounted, m, " ") }
+            /\/fd:$/ { dir = substr($0, 1, length($0) - 4); sub(/.*\//, "", dir); next }
+            / -> / {
+                at = index($0, " -> ")
+                path = substr($0, at + 4)
+                k = split(substr($0, 1, at - 1), f, " ")
+                who = dir
+                if (f[k] ~ /\/(cwd|root)$/) { who = f[k]; sub(/\/(cwd|root)$/, "", who); sub(/.*\//, "", who) }
+                if (index(keep, " " who " ") || (who in held)) next
+                for (j = 1; j <= n; j++)
+                    if (path == m[j] || index(path, m[j] "/") == 1) { held[who] = path; order[++count] = who; break }
+            }
+            END { for (j = 1; j <= count; j++) print order[j], held[order[j]] }'
 }
 
-# quiesce: TERM to the processes holding DATA, then KILL to those left after 5
-# seconds; each named first. As systemd's shutdown does before it releases DATA.
+# quiesce: TERM to the processes holding DATA and their parents up to PID 1, this
+# script's line excepted, for 5 seconds; then KILL to those left, for 2. Each holder
+# named once, on the console and (1 second at most) in the log. As systemd's shutdown
+# does before it releases DATA.
 quiesce() {
     found=$(holders)
     [ -n "$found" ] || return 0
-    echo "$found" | while read -r line; do
-        echo "mica-mounts: $line"
-        logger -t mica-mounts "$line" 2>/dev/null
-    done
-    signal=TERM
-    for wait in 50 20; do
-        kill -s "$signal" $(echo "$found" | cut -d' ' -f1) 2>/dev/null
-        i=0
-        while [ "$i" -lt "$wait" ]; do
+    keep=$(lineage)
+    named=" "
+    for signal in TERM KILL; do
+        if [ "$signal" = TERM ]; then end=$(($(now) + 5)); else end=$(($(now) + 2)); fi
+        while [ -n "$found" ]; do
+            targets=
+            while read -r pid path; do
+                case "$named" in
+                *" $pid "*) ;;
+                *)
+                    line="$pid $(cat "/proc/$pid/comm" 2>/dev/null) ppid=$(ppid "$pid") holds $path"
+                    echo "mica-mounts: $line"
+                    timeout 1 logger -t mica-mounts "$line" 2>/dev/null
+                    named="$named$pid "
+                    ;;
+                esac
+                parent=$(ppid "$pid")
+                while [ -n "$parent" ] && [ "$parent" -gt 1 ]; do
+                    case "$keep" in *" $parent "*) break ;; esac
+                    targets="$targets $parent"
+                    parent=$(ppid "$parent")
+                done
+                targets="$targets $pid"
+            done <<EOF
+$found
+EOF
+            kill -s "$signal" $targets 2>/dev/null
+            [ "$(now)" -lt "$end" ] || break
+            sleep 0.2
             found=$(holders)
-            [ -n "$found" ] || return 0
-            sleep 0.1
-            i=$((i + 1))
         done
-        signal=KILL
+        [ -n "$found" ] || return 0
     done
+    return 1
 }
 
 stop() {

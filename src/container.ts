@@ -712,14 +712,37 @@ fi
   echo "boot-test: log files: $(cd /var/log && ls messages* | tr '\n' ' ')"
   echo "boot-test: log KiB: $(du -ck /var/log/messages* | tail -n 1 | cut -f 1)"
 } >/dev/console 2>&1
+# mica-syslogd started again while it runs, as a restart racing a runlevel leaves it:
+# OpenRC's record says stopped (zap) while its supervisor and syslogd run, then a
+# start. Then a restart. One syslogd after each.
+syslogds() {
+  n=0
+  for p in /proc/[0-9]*; do
+    case "$(tr '\0' ' ' <"$p/cmdline" 2>/dev/null)" in *busybox' syslogd '*) n=$((n + 1)) ;; esac
+  done
+  echo "$n"
+}
+{
+  rc-service mica-syslogd zap >/dev/null 2>&1
+  rc-service mica-syslogd start >/dev/null 2>&1
+  echo "boot-test: syslogds after a second start: $(syslogds)"
+  rc-service mica-syslogd restart >/dev/null 2>&1
+  echo "boot-test: syslogds after a restart: $(syslogds)"
+} >/dev/console 2>&1
 # A process of no service, in the root cgroup, its cwd /var/tmp and a file there open
 # for writing, alive at the shutdown.
 setsid sh -c 'echo $$ >/sys/fs/cgroup/cgroup.procs; cd /var/tmp && exec sleep 100000 3>/var/tmp/boot-test-holder' </dev/null >/dev/null 2>&1 &
+# And one under a supervisor that starts it again, which OpenRC has forgotten (zap).
+rc-service boot-test-holder start >/dev/null 2>&1 && rc-service boot-test-holder zap >/dev/null 2>&1
 sleep 1
+echo "boot-test: shutdown at $(cut -d' ' -f1 /proc/uptime)" >/dev/console
 openrc-shutdown --poweroff now
 `,
   // The console option's login, for mica-getty to start agetty on ttyS0; nobody logs in.
   'usr/bin/login': '#!/bin/sh\nexit 1\n',
+  // A supervised process with its cwd on DATA, started and then forgotten (zapped) by
+  // the second boot, so it is alive at the shutdown with no service to stop it.
+  'etc/init.d/boot-test-holder': '#!/sbin/openrc-run\ncommand=/bin/sleep\ncommand_args=100000\nsupervisor=supervise-daemon\ndirectory=/var/cache\n',
   // A service that needs mica-dbus and calls the bus once, as bluetoothd does at its
   // start, in the default runlevel.
   'etc/init.d/boot-test-dbus': String.raw`#!/sbin/openrc-run
@@ -779,7 +802,7 @@ cp agent.pub root/usr/local/share/boot-test/agent.pub
 mkdir -p root/usr/share/factory/etc
 cp -a root/etc/shadow root/usr/share/factory/etc/shadow
 ln -sfn /run/mica/shadow root/etc/shadow
-chmod 0755 root/usr/local/bin/mica-deploy root/usr/local/bin/boot-test-logs root/usr/bin/login root/etc/init.d/boot-test-dbus
+chmod 0755 root/usr/local/bin/mica-deploy root/usr/local/bin/boot-test-logs root/usr/bin/login root/etc/init.d/boot-test-dbus root/etc/init.d/boot-test-holder
 ln -s /etc/init.d/boot-test-dbus root/etc/runlevels/default/boot-test-dbus
 mke2fs -q -t ext4 -L root -d root root.img 768M
 # DATA as a device that already has a service account on STATE, for the boot to bind.
@@ -1195,13 +1218,21 @@ async function bootTest(argv: string[]): Promise<number> {
     const first = /^boot-test: syslogd: \S*busybox syslogd -n -O \/var\/log\/messages -s (\d+) -b 3 -l 7 $/m.exec(log)?.[1]
     if (!first || Number(first) < 3500 || Number(first) > 4096)
       fail(`the first boot's syslogd does not keep the log on DATA with a cap near 16 MiB: ${first ?? 'no syslogd line'} (_out/boot-test.log)`)
-    // The first shutdown has nothing holding DATA; the second has the stand-in's
-    // holder, named, ended, and DATA still left read-only.
+    // The first shutdown has nothing holding DATA. The second has the stand-in's two
+    // holders, one supervised and started again when killed alone: both named, ended
+    // with the supervisor, and DATA left read-only within 20 seconds of the shutdown.
+    // No syslogd outlives mica-syslogd's stop, though it was started twice.
     if (log.includes('mica-mounts: '))
       fail('the first shutdown names a process holding DATA (_out/boot-test.log)')
-    if (!/^mica-mounts: \d+ sleep ppid=\d+ holds \/var\/tmp$/m.test(second) || !/Unbinding DATA[\s\S]{0,200}?EXT4-fs \(\w+\): re-mounted [0-9a-f-]+ ro\./.test(second))
-      fail('the second shutdown does not name the holder of /var/tmp, or does not leave DATA read-only (_out/boot-test-2.log)')
-    for (const line of ['boot-test: previous boot markers: 1', 'boot-test: this boot markers: 0', 'boot-test: ring markers after a restart: 1', 'syslogd -n -O /var/log/messages -s 2048 -b 3 -l 7 -R 10.0.2.2:5514 -L ', 'boot-test: log files: messages messages.0 messages.1 messages.2 ', 'mica-health: no failed units', 'Unbinding DATA']) {
+    if (!/^mica-mounts: \d+ sleep ppid=1 holds \/var\/tmp$/m.test(second) || !/^mica-mounts: \d+ sleep ppid=\d+ holds \/var\/cache$/m.test(second))
+      fail('the second shutdown does not name both holders, /var/tmp and the supervised /var/cache (_out/boot-test-2.log)')
+    if (/^mica-mounts: \d+ busybox /m.test(second))
+      fail('a syslogd outlived mica-syslogd\'s stop and held DATA (_out/boot-test-2.log)')
+    const down = Number(/^boot-test: shutdown at ([\d.]+)$/m.exec(second)?.[1] ?? Number.NaN)
+    const readOnly = Number(/Unbinding DATA[\s\S]{0,400}?\[ *([\d.]+)\] EXT4-fs \(\w+\): re-mounted [0-9a-f-]+ ro\./.exec(second)?.[1] ?? Number.NaN)
+    if (!(readOnly - down < 20))
+      fail(`DATA was not left read-only within 20 seconds of the second shutdown: ${down} -> ${readOnly} (_out/boot-test-2.log)`)
+    for (const line of ['boot-test: previous boot markers: 1', 'boot-test: this boot markers: 0', 'boot-test: ring markers after a restart: 1', 'boot-test: syslogds after a second start: 1', 'boot-test: syslogds after a restart: 1', 'syslogd -n -O /var/log/messages -s 2048 -b 3 -l 7 -R 10.0.2.2:5514 -L ', 'boot-test: log files: messages messages.0 messages.1 messages.2 ', 'mica-health: no failed units', 'Unbinding DATA']) {
       if (!second.includes(line))
         fail(`the second boot's serial log lacks: ${line} (_out/boot-test-2.log)`)
     }

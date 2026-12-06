@@ -1,6 +1,6 @@
 Package: mica-openrc
-Version: 0.56-mica27
-Source-Date-Epoch: 1796414621
+Version: 0.56-mica28
+Source-Date-Epoch: 1796542496
 Architecture: @ARCH@
 Maintainer: Mica OS <hi@micaos.dev>
 Section: admin

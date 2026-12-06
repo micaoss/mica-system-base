@@ -1,7 +1,7 @@
 // The log settings: mica-log-env's parsing and refusals and its default cap from DATA's
 // capacity; what each init makes of them -- mica-openrc's syslogd arguments and logread,
 // mica-systemd's mica-log-settings against a fake systemctl and journalctl.
-import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { exec, fake, MICA, PAYLOAD, sandbox, SYSTEM_PATH, SYSTEMD_PAYLOAD } from './harness.ts'
@@ -153,6 +153,80 @@ describe('mica-syslogd-args', () => {
     writeFileSync(shm, '       key      shmid perms\n         0          3   644\n')
     expect(stop('3')).toBe(0)
     expect(readFileSync(join(run, 'carried'), 'utf8')).toBe('line 2\n')
+  })
+
+  // OpenRC can start mica-syslogd while it runs (a restart racing a runlevel): one
+  // start at a time, each ending what runs of the service first, and stop ending what
+  // is left. Over a fake /proc: kill records and ends a process (a stuck one only on
+  // KILL); sleep returns at once.
+  describe('one syslogd', () => {
+    const proc = join(box.dir, 'once-proc')
+    const run = join(box.dir, 'once-run')
+    const calls = join(box.dir, 'once-calls')
+    const init = copy(join(OPENRC, 'etc/init.d/mica-syslogd'), 'mica-syslogd-once', { '/proc/': `${proc}/`, '/run/mica-syslogd': run })
+    const stubs = [
+      'kill() { echo "kill $*" >> "$CALLS"; [ "$1" = -0 ] && { [ -d "$PROC/$2" ]; return; }; signal=$2; shift 2; for pid; do [ "$signal:$(cat "$PROC/$pid/stuck" 2>/dev/null)" = TERM:yes ] || rm -rf "${PROC:?}/$pid"; done; }',
+      'sleep() { :; }',
+    ].join('\n')
+    const run1 = (body: string): { code: number, out: string } => {
+      writeFileSync(calls, '')
+      return exec(['sh', '-c', `. ${init}\n${stubs}\n${body}`], { PATH: SYSTEM_PATH, CALLS: calls, PROC: proc })
+    }
+    const process = (pid: number, argv: string[], stuck = false): void => {
+      mkdirSync(join(proc, String(pid)), { recursive: true })
+      writeFileSync(join(proc, String(pid), 'cmdline'), `${argv.join('\0')}\0`)
+      if (stuck)
+        writeFileSync(join(proc, String(pid), 'stuck'), 'yes')
+    }
+    const reset = (): void => {
+      rmSync(proc, { recursive: true, force: true })
+      mkdirSync(proc)
+      process(10, ['supervise-daemon', 'mica-syslogd', '--start', '/usr/bin/busybox', '--', 'syslogd', '-n'])
+      process(11, ['/usr/bin/busybox', 'syslogd', '-n', '-O', '/var/log/messages'])
+      process(12, ['/usr/bin/busybox', 'klogd', '-n'])
+      process(13, ['supervise-daemon', 'mica-klogd', '--start', '/usr/bin/busybox'])
+      process(14, ['/usr/sbin/supervise-daemon', 'mica-syslogd', '--start', '/usr/bin/busybox'])
+    }
+    const left = (): string[] => readdirSync(proc).sort()
+
+    test('its supervisors and syslogds, and nothing else', () => {
+      reset()
+      expect(run1('ours').out).toBe('10\n11\n14\n')
+    })
+
+    test('ends them: TERM, then KILL to one still there after 3 seconds', () => {
+      reset()
+      expect(run1('end_ours').code).toBe(0)
+      expect(readFileSync(calls, 'utf8')).toBe('kill -s TERM 10 11 14\n')
+      expect(left()).toEqual(['12', '13'])
+      reset()
+      process(11, ['/usr/bin/busybox', 'syslogd', '-n'], true)
+      expect(run1('end_ours').code).toBe(0)
+      expect(readFileSync(calls, 'utf8')).toBe('kill -s TERM 10 11 14\nkill -s KILL 11\n')
+      expect(left()).toEqual(['12', '13'])
+    })
+
+    test('a start ends what runs before it starts its own; stop ends what is left', () => {
+      const text = readFileSync(join(OPENRC, 'etc/init.d/mica-syslogd'), 'utf8')
+      expect(text).toMatch(/^start_pre\(\) \{\n {4}take_lock\n {4}end_ours\n/m)
+      expect(text).toMatch(/^stop_post\(\) \{\n {4}end_ours\n\}/m)
+      expect(text).toMatch(/ {4}rm -rf "\$lock"\n\}\s*$/)
+    })
+
+    test('one start at a time: a lock of a start still running is waited for, then taken over', () => {
+      rmSync(`${run}.start`, { recursive: true, force: true })
+      expect(run1('take_lock; cat "$lock/pid"').out).toMatch(/^\d+\n$/)
+      // Held by a start that has gone: taken at once.
+      mkdirSync(join(proc, '99999'), { recursive: true })
+      writeFileSync(`${run}.start/pid`, '424242\n')
+      expect(run1('take_lock').code).toBe(0)
+      expect(readFileSync(calls, 'utf8').split('\n').filter(line => line === 'kill -0 424242')).toHaveLength(1)
+      // Held by a start still there: waited for, 100 rounds of 0.1 seconds, then taken.
+      writeFileSync(`${run}.start/pid`, '99999\n')
+      expect(run1('take_lock').code).toBe(0)
+      expect(readFileSync(calls, 'utf8').split('\n').filter(line => line === 'kill -0 99999')).toHaveLength(101)
+      rmSync(`${run}.start`, { recursive: true, force: true })
+    })
   })
 })
 

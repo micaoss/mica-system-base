@@ -6,6 +6,12 @@
 # changes. A RAM ring goes with syslogd when it stops (a restart starts an empty
 # one), so stop keeps the log read so far in /run/mica-syslogd/carried, which
 # logread prints before the ring.
+#
+# OpenRC can start the service a second time while it runs: a restart marks it
+# stopped and drops its lock before it starts again, and a runlevel starting a
+# service that uses the logger then starts it too. So one start runs at a time
+# (/run/mica-syslogd.start), each start first ends every supervisor and syslogd of
+# this service still running, and stop ends any left after its own.
 
 description="System log"
 command=/usr/bin/busybox
@@ -17,9 +23,58 @@ depend() {
     provide logger
 }
 
+# ours: the pids of this service's supervisors and syslogds, by their command lines.
+ours() {
+    for dir in /proc/[0-9]*; do
+        case "$(tr '\000' ' ' <"$dir/cmdline" 2>/dev/null)" in
+        'supervise-daemon mica-syslogd '* | */supervise-daemon' mica-syslogd '* | 'busybox syslogd '* | */busybox' syslogd '*) echo "${dir##*/}" ;;
+        esac
+    done
+}
+
+# end_ours: TERM to them, then KILL to those left after 3 seconds.
+end_ours() {
+    pids=$(ours)
+    [ -n "$pids" ] || return 0
+    kill -s TERM $pids 2>/dev/null
+    i=0
+    while [ "$i" -lt 30 ]; do
+        pids=$(ours)
+        [ -n "$pids" ] || return 0
+        sleep 0.1
+        i=$((i + 1))
+    done
+    kill -s KILL $pids 2>/dev/null
+    return 0
+}
+
+# One start at a time: the directory is the lock, its pid file the start holding it;
+# a lock whose start has gone, or held for 10 seconds, is taken over.
+lock=/run/mica-syslogd.start
+take_lock() {
+    i=0
+    until mkdir "$lock" 2>/dev/null; do
+        owner=$(cat "$lock/pid" 2>/dev/null)
+        if { [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; } || [ "$i" -ge 100 ]; then
+            rm -rf "$lock"
+            i=0
+            continue
+        fi
+        sleep 0.1
+        i=$((i + 1))
+    done
+    echo "$$" >"$lock/pid"
+}
+
 start_pre() {
+    take_lock
+    end_ours
     checkpath -d -m 0755 /var/log &&
         command_args=$(/usr/lib/mica/mica-syslogd-args)
+}
+
+stop_post() {
+    end_ours
 }
 
 stop_pre() {
@@ -37,4 +92,5 @@ start_post() {
         i=$((i + 1))
     done
     busybox logger -t mica-boot "boot $(cat /proc/sys/kernel/random/boot_id)"
+    rm -rf "$lock"
 }
