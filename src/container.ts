@@ -1306,7 +1306,10 @@ async function forkTest(argv: string[]): Promise<number> {
     })
     if (prepared !== 0)
       fail(`building the preload for ${arch} or unpacking Debian's openrc failed`)
-    if (attached(['bash', '-c', 'set -o pipefail; tar --numeric-owner -C "$1" -cf - . | docker import --platform "$2" --change "LABEL ai-agent=true" - "$3" >/dev/null', 'import', root, platformName(arch), tag]) !== 0)
+    // The root holds files only root reads: it is archived in a container.
+    if (dockerRun({ arch: hostArch(), network: 'none', mounts: [[root, '/root-tree', 'ro'], [work, '/work', 'rw']], command: ['tar', '--numeric-owner', '-C', '/root-tree', '-cf', '/work/root.tar', '.'] }) !== 0)
+      fail(`archiving ${root} failed`)
+    if (attached(['docker', 'import', '--platform', platformName(arch), '--change', 'LABEL ai-agent=true', join(work, 'root.tar'), tag]) !== 0)
       fail(`importing ${root} as ${tag} failed`)
     const run = capture(['docker', 'run', '--rm', '--label', 'ai-agent=true', '--network', 'none', '--platform', platformName(arch), '-v', `${hostPath(work)}:/fork-test:ro`, tag, '/bin/sh', '/fork-test/fork-test.sh'])
     process.stdout.write(run.stdout)
