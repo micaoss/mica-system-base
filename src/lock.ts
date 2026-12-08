@@ -187,6 +187,12 @@ export function selectBuild(repo: string, arch: Arch, only?: string): Row[] {
   return only ? debianRows(repo, arch, `${BUILD}${only}.`) : debianRows(repo, arch, BUILD).map(row => ({ ...row, name: row.name.slice(row.name.indexOf('.') + 1) }))
 }
 
+// The archives an architecture's package builds read besides its runtime rows: its
+// inputs and the build pins of the C image it builds in, amd64's for armhf.
+export function selectPinned(repo: string, arch: Arch): Row[] {
+  return [...selectInputs(repo, arch), ...selectBuild(repo, imageArch(arch))]
+}
+
 // The upstream source archive source.<name> a package of debs/ compiles.
 export function selectSource(repo: string, name: string): { version: string, sha256: string, url: string } {
   const row = sourceRows(repo).find(([candidate, arch]) => candidate === `${SOURCE}${name}` && arch === 'all')

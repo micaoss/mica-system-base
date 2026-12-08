@@ -6,7 +6,7 @@ import { bootstrap } from './bootstrap.ts'
 import { populate } from './cache.ts'
 import { fail, report } from './errors.ts'
 import { need } from './exec.ts'
-import { formatRows, selectBuild, selectInputs, selectRuntime } from './lock.ts'
+import { formatRows, selectPinned, selectRuntime } from './lock.ts'
 import { resolveBuild, resolveInputs, resolveRuntime, resolveUpstream } from './pin-inputs.ts'
 import { REPO, requireBun } from './pins.ts'
 import { formatUnowned, unownedPaths } from './unowned.ts'
@@ -37,7 +37,7 @@ async function main(options: Options): Promise<number> {
     return 0
   }
   const selected = selectRuntime(REPO, arch, options.selection)
-  const pinned = options.selection.kind === 'package' ? [] : [...selectInputs(REPO, arch), ...selectBuild(REPO, arch)]
+  const pinned = options.selection.kind === 'package' ? [] : selectPinned(REPO, arch)
   switch (options.command) {
     case 'select':
       console.log(formatRows(selected))

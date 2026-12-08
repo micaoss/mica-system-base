@@ -8,7 +8,7 @@ import { buildPlan, declared } from '../src/debs/docker.ts'
 import { lstatExists } from '../src/rootfs.ts'
 import { inputRoots } from '../src/pin-inputs.ts'
 import { UPSTREAM, upstreamOf, upstreamVersion } from '../src/update.ts'
-import { selectBuild, selectInputs, selectRuntime, selectSource } from '../src/lock.ts'
+import { selectBuild, selectInputs, selectPinned, selectRuntime, selectSource } from '../src/lock.ts'
 import { REPO, run } from './fixture.ts'
 
 test('a build for one architecture takes its own and the all packages, filed into its pool only', () => {
@@ -38,6 +38,13 @@ test('armhf takes the amd64 inputs, and its own for its own packages', () => {
   const armhf = selectInputs(REPO, 'armhf')
   expect(armhf.filter(row => row.architecture !== 'armhf')).toEqual(selectInputs(REPO, 'amd64'))
   expect(armhf.filter(row => row.architecture === 'armhf').map(row => row.name).sort()).toEqual(['libaudit-dev', 'libaudit1', 'libcap-dev', 'libcap-ng-dev', 'libcap2', 'libdbus-1-3', 'libdbus-1-dev', 'libeinfo1', 'libgio-2.0-dev', 'libglib2.0-0t64', 'libpam0g', 'libpam0g-dev', 'libpcre2-dev', 'librc1t64', 'libselinux1', 'libselinux1-dev', 'libsepol-dev', 'openrc', 'openssh-client', 'openssh-server'])
+})
+
+// armhf is cross-compiled in the amd64 C image, so the armhf cache holds amd64's
+// build pins, openrc's meson and ninja among them.
+test('the armhf cache takes the build pins of the amd64 C image', () => {
+  expect(selectPinned(REPO, 'armhf')).toEqual([...selectInputs(REPO, 'armhf'), ...selectBuild(REPO, 'amd64')])
+  expect(selectBuild(REPO, 'amd64', 'openrc').map(row => row.name)).toEqual(expect.arrayContaining(['meson', 'ninja-build']))
 })
 
 test('an input is pinned for the architectures that build the packages taking it', () => {
