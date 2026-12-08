@@ -32,7 +32,7 @@ UBIFS: there is no ext4 file system to check or grow and no partition table to g
 pins nothing of e2fsprogs (`e2fsprogs`, `libext2fs2t64`, `libss2`, `logsave`; `DROPPED` in
 `src/rootfs.ts`), and its floor carries **mica-storage-ubi**, which provides and conflicts with
 `e2fsprogs` (mica-system's Depends) and `fdisk` (mica-openrc's): the OpenRC init on armhf
-takes `openrc` alone as its upstream root. Nothing on such a board runs them -- mica-openrc
+takes no `fdisk` root. Nothing on such a board runs them -- mica-openrc
 grows DATA only where the board names its partitions, checks only the file systems
 `/etc/fstab` gives a pass number and grows only those marked `x-systemd.growfs` -- and the
 packages of amd64 and arm64 are unchanged. A product that wants the tools installs them in
@@ -53,6 +53,7 @@ is 3.6 MB.
 | `mica-systemd` | all | init: Mica OS on systemd | mica-system, systemd, systemd-sysv, systemd-resolved, systemd-repart, systemd-timesyncd, udev |
 | `mica-openrc` | all | init: Mica OS on OpenRC | mica-system, mica-mdev, openrc, fdisk |
 | `mica-mdev` | all | init: device nodes without udev, for mica-openrc | mica-busybox |
+| `openrc` | amd64, arm64, armhf | init: Debian's `openrc` of the pinned version, built from Debian's source (`source.openrc`, `source.openrc-debian`) with the patches of `debs/openrc/patches`: openrc-run masks signals across the fork of a service's script, so a child that ends at once is never reaped before its pid is known. Its file set, modes, link targets and every non-ELF file are Debian's archive's, its Depends, Suggests, Conflicts and maintainer scripts too; no Replaces, no conffiles. Its librc and libeinfo export what Debian's `librc1t64` and `libeinfo1` export, which the root carries | Debian's: insserv, libeinfo1, librc1t64 and the floor's libraries |
 | `mica-systemd-boot` | amd64, arm64 | boot: the systemd-boot EFI loader of the pinned systemd, with persisted boot attempts | |
 | `mica-ssh` | all | option: SSH (dropbear), started at boot from micad's saved settings | dropbear-bin, mica-system |
 | `mica-openssh` | amd64, arm64, armhf | option: SSH (OpenSSH's sshd of the pinned openssh-server), started at boot from micad's saved settings; conflicts with mica-ssh | mica-system, the libraries of sshd |
@@ -73,8 +74,8 @@ Every product installs exactly one.
 
 | | systemd | OpenRC |
 | --- | --- | --- |
-| From the pool | `mica-systemd` | `mica-openrc`, `mica-mdev` |
-| Roots of `upstream` rows | `systemd`, `systemd-sysv`, `udev`, `systemd-resolved`, `systemd-timesyncd`, `systemd-repart` | `openrc`, `fdisk` (armhf: `openrc`) |
+| From the pool | `mica-systemd` | `mica-openrc`, `mica-mdev`, `openrc` |
+| Roots of `upstream` rows | `systemd`, `systemd-sysv`, `udev`, `systemd-resolved`, `systemd-timesyncd`, `systemd-repart` | `insserv`, `libeinfo1`, `librc1t64`, `fdisk` (armhf: no `fdisk`) |
 | PID 1 | systemd | `openrc-init` |
 | Devices | udev | busybox `mdev -d`; `/etc/mdev.conf` gives udev's owners and modes; no `/dev/*/by-*` names |
 | DATA | grown with `systemd-repart` (`mica-grow-data`), checked and mounted from `/etc/fstab`, laid out | grown with `sfdisk` (`mica-grow-data`), checked (`fsck -M`: not the DATA the runkit mounted), mounted from `/etc/fstab`, `x-systemd.growfs` honoured, laid out |

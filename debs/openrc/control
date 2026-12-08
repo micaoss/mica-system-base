@@ -1,0 +1,25 @@
+Package: openrc
+Version: 0.56-mica1
+Source-Date-Epoch: 1796741958
+Architecture: @ARCH@
+Maintainer: Mica OS <hi@micaos.dev>
+Section: admin
+Priority: optional
+Depends: ${debian:Depends}
+Suggests: ${debian:Suggests}
+Conflicts: ${debian:Conflicts}
+Multi-Arch: foreign
+Homepage: https://github.com/openrc/openrc
+Description: dependency based service manager (runlevel change mechanism)
+ OpenRC is a dependency based service manager. It provides support for System V
+ init, for booting, changing runlevels, starting and stopping services, and
+ shutting down.
+ .
+ This is Debian's openrc of the same source version, built here from Debian's
+ source with Debian's patches and one more, upstream's fix for openrc-run's
+ SIGCHLD race (a service whose start or stop ended before openrc-run stored its
+ pid was waited for forever). Its files, their modes and every file that is not
+ a program are those of Debian's archive; its Depends, Suggests, Conflicts and
+ maintainer scripts are Debian's, without Replaces. Debian's librc1t64 and
+ libeinfo1 serve it. It is the one package of Mica OS Base not named mica-*: it
+ takes the place of Debian's openrc under its name.

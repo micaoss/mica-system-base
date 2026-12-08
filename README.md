@@ -24,6 +24,7 @@ Building and publishing run on [mica-build-tools](https://github.com/micaoss/mic
 | `mica-systemd` | all | Mica OS on systemd |
 | `mica-openrc` | all | Mica OS on OpenRC |
 | `mica-mdev` | all | device nodes without udev, for `mica-openrc` |
+| `openrc` | amd64, arm64, armhf | Debian's `openrc`, built here from Debian's source with `debs/openrc/patches`, for `mica-openrc` |
 | `mica-systemd-boot` | amd64, arm64 | the systemd-boot EFI loader, with persisted boot attempts |
 | `mica-ssh` | all | SSH: dropbear, started by micad |
 | `mica-openssh` | amd64, arm64, armhf | SSH: OpenSSH's sshd, started by micad, in place of `mica-ssh` |
@@ -183,6 +184,7 @@ bun src/container.ts test-bootstrap --arch amd64     # every locked package boot
 bun src/container.ts debs --arch amd64               # packages into _out/debs/<arch>/pool
 bun src/container.ts rootfs --arch amd64             # the floor, asserted
 bun src/container.ts rootfs --arch amd64 --init systemd|openrc   # the floor with an init, asserted
+bun src/container.ts fork-test --arch amd64          # openrc-run of the OpenRC root against a fork delay
 bun src/container.ts boot-test --init openrc         # boot the x64 OpenRC root under QEMU
 bun src/publish.ts gate                              # every pool: pool gate and guard
 bun src/publish.ts lock --dry-run --tag <YYYYMMDD-HHMM>   # the lock a release would carry
@@ -209,7 +211,7 @@ and every archive is verified against its pin.
 Every package's version is its upstream's: `<upstream>-mica<N>`, the upstream being
 the lock row of what it builds, carries or wires in (`UPSTREAM` in `src/update.ts`): busybox
 for mica-busybox and mica-mdev, base-files (the Debian point release) for mica-system and
-mica-storage-ubi, systemd for mica-systemd and mica-systemd-boot, openrc, dropbear, bluez
+mica-storage-ubi, systemd for mica-systemd and mica-systemd-boot, openrc's upstream release for openrc and mica-openrc, dropbear, bluez
 (Debian's for mica-bluetooth, the upstream release for mica-bluetooth-mini), hostapd,
 wpa_supplicant, ca-certificates and tzdata for theirs. A new upstream restarts at `-mica1`;
 a change of packaging, inputs or build moves `N`. No version carries an epoch. Each `debs/<package>/control`

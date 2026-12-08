@@ -9,7 +9,7 @@ import { nonDirectories } from './bootstrap.ts'
 import { buildDebs, declared } from './debs/docker.ts'
 import { fail, report } from './errors.ts'
 import { attached, capture } from './exec.ts'
-import { ARCHES, hostArch, IMAGE_ARCHES, imageArch, keepUrls, lockRows, parseRows, SELECTIONS, selectRuntime, selectSource, sourceRows, UPSTREAM_LOCK, UPSTREAM_PKGS } from './lock.ts'
+import { ARCHES, hostArch, IMAGE_ARCHES, imageArch, keepUrls, lockRows, parseRows, platformName, SELECTIONS, selectInputs, selectRuntime, selectSource, sourceRows, UPSTREAM_LOCK, UPSTREAM_PKGS } from './lock.ts'
 import { addedNames, inputRoots, runtimeRoots, tagUpstream } from './pin-inputs.ts'
 import { assertEnvironmentImage, environment, REPO, sources } from './pins.ts'
 import { buildTime, releaseOf } from './release.ts'
@@ -324,8 +324,9 @@ async function pinInputs(check: boolean): Promise<void> {
     resolved.push(...lockRows('input.', pick(name => !ofAll.has(name), [arch])))
   for (const entry of declared(REPO).filter(candidate => candidate.build.length)) {
     const build = new Map<Arch, Row[]>()
-    for (const arch of entry.arches.includes('all') ? IMAGE_ARCHES : entry.arches as Arch[])
-      build.set(arch, await runPinInputs(arch, `build packages of debs/${entry.name}`, ['--package', entry.name], { image: environment().c[imageArch(arch)] }))
+    // An architecture's build stage runs in its C image, armhf's in amd64's.
+    for (const arch of entry.arches.includes('all') ? IMAGE_ARCHES : [...new Set((entry.arches as Arch[]).map(imageArch))])
+      build.set(arch, await runPinInputs(arch, `build packages of debs/${entry.name}`, ['--package', entry.name], { image: environment().c[arch] }))
     resolved.push(...lockRows(`build.${entry.name}.`, build))
   }
   // The runtime rows, again at the snapshot: the same names, whose versions may move
@@ -384,11 +385,11 @@ async function testBootstrap(options: Options): Promise<void> {
   const parent = scratch(`test-bootstrap-${arch}`)
   const root = join(parent, 'root')
   try {
-    // Every locked package but the OpenRC init's own, which cannot share a root with
-    // systemd's (systemd-sysv conflicts with openrc's insserv); `rootfs --init openrc`
-    // bootstraps those.
+    // Every locked package but insserv, which openrc depends on and which cannot
+    // share a root with systemd's (systemd-sysv conflicts with it); `rootfs --init
+    // openrc` bootstraps it.
     const consumers = [...new Set(selectRuntime(REPO, arch, { kind: 'all' }).flatMap(row => row.consumers))]
-      .filter(consumer => consumer !== 'base' && consumer !== 'upstream-openrc')
+      .filter(consumer => consumer !== 'base' && consumer !== 'upstream-insserv')
     const selection = join(parent, 'every-package.pkgs')
     writeFileSync(selection, `${consumers.sort().join('\n')}\n`)
     await bootstrap({ ...options, root, selection: { kind: 'consumers', file: selection } })
@@ -743,6 +744,13 @@ openrc-shutdown --poweroff now
   // A supervised process with its cwd on DATA, started and then forgotten (zapped) by
   // the second boot, so it is alive at the shutdown with no service to stop it.
   'etc/init.d/boot-test-holder': '#!/sbin/openrc-run\ncommand=/bin/sleep\ncommand_args=100000\nsupervisor=supervise-daemon\ndirectory=/var/cache\n',
+  // A service whose start and stop return at once, in the default runlevel, with the
+  // fork-delay preload (src/fork-test) delaying openrc-run's parent two seconds after
+  // the fork of either: the child has ended inside the delay, and the boot and the
+  // shutdown, which stops it, must go on.
+  'etc/init.d/boot-test-fast': '#!/sbin/openrc-run\nstart() {\n    return 0\n}\nstop() {\n    return 0\n}\n',
+  'etc/ld.so.preload': '/usr/local/lib/mica-fork-delay.so\n',
+  'etc/mica-fork-delay': '2000 boot-test-fast\n',
   // A service that needs mica-dbus and calls the bus once, as bluetoothd does at its
   // start, in the default runlevel.
   'etc/init.d/boot-test-dbus': String.raw`#!/sbin/openrc-run
@@ -802,8 +810,9 @@ cp agent.pub root/usr/local/share/boot-test/agent.pub
 mkdir -p root/usr/share/factory/etc
 cp -a root/etc/shadow root/usr/share/factory/etc/shadow
 ln -sfn /run/mica/shadow root/etc/shadow
-chmod 0755 root/usr/local/bin/mica-deploy root/usr/local/bin/boot-test-logs root/usr/bin/login root/etc/init.d/boot-test-dbus root/etc/init.d/boot-test-holder
+chmod 0755 root/usr/local/bin/mica-deploy root/usr/local/bin/boot-test-logs root/usr/bin/login root/etc/init.d/boot-test-dbus root/etc/init.d/boot-test-holder root/etc/init.d/boot-test-fast
 ln -s /etc/init.d/boot-test-dbus root/etc/runlevels/default/boot-test-dbus
+ln -s /etc/init.d/boot-test-fast root/etc/runlevels/default/boot-test-fast
 mke2fs -q -t ext4 -L root -d root root.img 768M
 # DATA as a device that already has a service account on STATE, for the boot to bind.
 mkdir -p data/state/accounts
@@ -1152,6 +1161,9 @@ async function bootTest(argv: string[]): Promise<number> {
       writeFileSync(join(work, 'overlay', path), content)
     }
     writeFileSync(join(work, 'init'), BOOT_TEST_INIT)
+    copyFileSync(join(REPO, 'src/fork-test/fork-delay.c'), join(work, 'fork-delay.c'))
+    if (dockerRun({ arch: 'amd64', image: environment().c.amd64, network: 'none', mounts: [[work, '/work', 'rw']], command: ['sh', '-euc', 'mkdir -p /work/overlay/usr/local/lib; gcc -shared -fPIC -O2 -Wall -Werror -o /work/overlay/usr/local/lib/mica-fork-delay.so /work/fork-delay.c'] }) !== 0)
+      fail('building the fork-delay preload failed')
     const args = ['docker', 'run', '--rm', '--label', 'ai-agent=true', '--network', 'none',
       '-v', `${hostPath(work)}:/work`, '-v', `${hostPath(root)}:/rootfs:ro`]
     if (existsSync('/dev/kvm'))
@@ -1169,6 +1181,15 @@ async function bootTest(argv: string[]): Promise<number> {
     const missing = BOOT_TEST_EXPECT.filter(line => !log.includes(line))
     if (missing.length)
       fail(`the serial log lacks: ${missing.join('; ')} (_out/boot-test.log)`)
+    // boot-test-fast's start and stop, each with its child ended inside the parent's
+    // two-second delay after fork, in both boots; and both boots powered off.
+    for (const [serial, file] of [[log, 'boot-test.log'], [second, 'boot-test-2.log']] as const) {
+      const delayed = serial.match(/fork-delay: openrc-run boot-test-fast: the child \d+ \w+ during the 2000 ms after fork/g) ?? []
+      if (delayed.length !== 2 || delayed.some(line => !line.includes(' ended ')))
+        fail(`boot-test-fast was not started and stopped each with its child ended inside the fork delay: ${JSON.stringify(delayed)} (_out/${file})`)
+      if (!serial.includes('reboot: Power down'))
+        fail(`the boot did not power off (_out/${file})`)
+    }
     // The watchdog's feeder starts before DATA's grow, check and resize: the runkit
     // leaves the watchdog armed (QEMU here has none, and the feeder says so).
     const fed = log.search(/No \/dev\/watchdog; running without a hardware watchdog|Starting mica-watchdog/)
@@ -1249,6 +1270,74 @@ async function bootTest(argv: string[]): Promise<number> {
   }
 }
 
+// The fork-delay test of openrc-run (src/fork-test) in a container of the OpenRC
+// root of one architecture, _out/rootfs/<arch>-openrc, as composed: the root's
+// openrc-run, built here, must start a service whose start returns at once on every
+// run, with or without a delay in the parent after fork, while Debian's openrc-run
+// of the same version, the negative control, hangs when the child ends during the
+// delay. The preload is compiled in the C image of the architecture, armhf's
+// cross-compiled; a foreign root runs under the host's binfmt.
+const FORK_TEST_CASES = ['openrc, no delay', 'openrc, 200 ms', 'openrc, 1000 ms', 'Debian\'s openrc-run, no delay', 'Debian\'s openrc-run, 200 ms', 'Debian\'s openrc-run, 1000 ms']
+
+async function forkTest(argv: string[]): Promise<number> {
+  const arch = argv[0] === '--arch' && argv.length === 2 && (ARCHES as string[]).includes(argv[1]!) ? argv[1] as Arch : fail(`usage: bun src/container.ts fork-test --arch ${ARCHES.join('|')}`)
+  const root = join(REPO, '_out/rootfs', `${arch}-openrc`)
+  if (!existsSync(join(root, 'usr/sbin/openrc-run')))
+    fail(`${root} is not an OpenRC root; compose it with: bun src/container.ts rootfs --arch ${arch} --init openrc`)
+  const debian = selectInputs(REPO, arch).find(row => row.name === 'openrc' && row.architecture === arch) ?? fail(`no pinned input.openrc for ${arch}`)
+  const work = scratch('fork-test')
+  const tag = `ai-agent/mica-system-base-fork-test:${arch}-${process.pid}`
+  try {
+    for (const file of ['fork-test.sh', 'fast', 'fork-delay.c'])
+      copyFileSync(join(REPO, 'src/fork-test', file), join(work, file))
+    try {
+      copyFileSync(reposLookup(join(REPO, 'repos'), debian.sha256), join(work, 'openrc.deb'))
+    }
+    catch {
+      await reposGet(join(work, 'repos'), debian.sha256, debian.url, join(work, 'openrc.deb'))
+    }
+    const cc = arch === 'armhf' ? 'arm-linux-gnueabihf-gcc' : 'gcc'
+    const prepared = dockerRun({
+      arch: imageArch(arch),
+      image: environment().c[imageArch(arch)],
+      network: 'none',
+      mounts: [[work, '/work', 'rw']],
+      command: ['sh', '-euc', `${cc} -shared -fPIC -O2 -Wall -Werror -o /work/mica-fork-delay.so /work/fork-delay.c; dpkg-deb -x /work/openrc.deb /work/openrc; install -D -m 0755 /work/openrc/usr/sbin/openrc-run /work/debian/openrc-run`],
+    })
+    if (prepared !== 0)
+      fail(`building the preload for ${arch} or unpacking Debian's openrc failed`)
+    if (attached(['bash', '-c', 'set -o pipefail; tar --numeric-owner -C "$1" -cf - . | docker import --platform "$2" --change "LABEL ai-agent=true" - "$3" >/dev/null', 'import', root, platformName(arch), tag]) !== 0)
+      fail(`importing ${root} as ${tag} failed`)
+    const run = capture(['docker', 'run', '--rm', '--label', 'ai-agent=true', '--network', 'none', '--platform', platformName(arch), '-v', `${hostPath(work)}:/fork-test:ro`, tag, '/bin/sh', '/fork-test/fork-test.sh'])
+    process.stdout.write(run.stdout)
+    if (run.code !== 0)
+      fail(`the fork test in the ${arch} root ended with ${run.code}: ${run.stderr.trim()}`)
+    const counts = new Map(FORK_TEST_CASES.map((name) => {
+      const match = new RegExp(`^fork-test: ${name}: 20 runs, (\\d+) started, (\\d+) hung; the child ended during the delay (\\d+), reaped during it (\\d+)$`, 'm').exec(run.stdout)
+      return [name, match ? match.slice(1).map(Number) : fail(`the fork test reported no line for ${name}`)]
+    }))
+    // The root's openrc-run: every run started, none hung, no child reaped behind its
+    // back; and with a second's delay some child ended inside it, so the race was run.
+    for (const name of FORK_TEST_CASES.slice(0, 3)) {
+      const [started, hung, , reaped] = counts.get(name)!
+      if (started !== 20 || hung !== 0 || reaped !== 0)
+        fail(`the ${arch} root's openrc-run (${name}): ${started} of 20 started, ${hung} hung, ${reaped} children reaped during the delay`)
+    }
+    if (counts.get('openrc, 1000 ms')![2]! < 1)
+      fail(`no child ended during the second's delay in the ${arch} root; the race was not run`)
+    // Debian's openrc-run hangs exactly when its child was reaped during the delay.
+    const [, hung, , reaped] = counts.get('Debian\'s openrc-run, 1000 ms')!
+    if (hung! < 1 || hung !== reaped)
+      fail(`Debian's openrc-run with a second's delay in the ${arch} root: ${hung} hung, ${reaped} children reaped; the test does not see the race`)
+    console.log(`RESULT: PASS (openrc-run of the ${arch} OpenRC root survives the fork delay; Debian's hung ${hung} of 20)`)
+    return 0
+  }
+  finally {
+    capture(['docker', 'image', 'rm', tag])
+    removeTree(work)
+  }
+}
+
 if (import.meta.main) {
   try {
     if (process.argv[2] === 'debs') {
@@ -1259,6 +1348,9 @@ if (import.meta.main) {
     }
     else if (process.argv[2] === 'boot-test') {
       process.exitCode = await bootTest(process.argv.slice(3))
+    }
+    else if (process.argv[2] === 'fork-test') {
+      process.exitCode = await forkTest(process.argv.slice(3))
     }
     else if (process.argv[2] === 'rootfs') {
       process.exitCode = await rootfs(process.argv.slice(3))

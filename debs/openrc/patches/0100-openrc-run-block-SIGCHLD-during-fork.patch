@@ -1,0 +1,35 @@
+Description: openrc-run: block SIGCHLD during fork() to avoid race with reaping
+ The signal handler in openrc-run expects service_pid to be set when the child
+ process exits, but there is no guarantee that the parent will have stored it
+ before the handler runs: the child is then reaped unnoticed and openrc-run
+ waits for it for ever.
+ .
+ The upstream commit, rebased on Debian's 0.56 tree (its context line names
+ `service`, where upstream's later tree names `applet`).
+Author: Dominique Martinet
+Origin: upstream, https://github.com/OpenRC/openrc/commit/bae9e6856824492485a9de774be9d2a40816288f
+Bug: https://github.com/OpenRC/openrc/issues/895
+Applied-Upstream: 0.62.6, 0.63
+
+--- a/src/openrc-run/openrc-run.c
++++ b/src/openrc-run/openrc-run.c
+@@ -360,6 +360,7 @@
+ 	int i;
+ 	int flags = 0;
+ 	struct pollfd fd[2];
++	sigset_t full, old;
+ 	int s;
+ 	char *buffer;
+ 	size_t bytes;
+@@ -398,7 +399,11 @@
+ 			fcntl(slave_tty, F_SETFD, flags | FD_CLOEXEC);
+ 	}
+ 
++	sigfillset(&full);
++	/* block SIGCHLD around the fork, so service_pid is set properly in handler */
++	sigprocmask(SIG_SETMASK, &full, &old);
+ 	service_pid = fork();
++	sigprocmask(SIG_SETMASK, &old, NULL);
+ 	if (service_pid == -1)
+ 		eerrorx("%s: fork: %s", service, strerror(errno));
+ 	if (service_pid == 0) {

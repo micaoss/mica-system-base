@@ -16,8 +16,11 @@ systemd-resolved
 systemd-timesyncd
 systemd-repart
 systemd-netlogd
-# OpenRC: mica-openrc's Debian half.
-openrc
+# OpenRC: what openrc, built here from Debian's source (debs/openrc), loads beside the
+# floor, and mica-openrc's fdisk.
+insserv
+libeinfo1
+librc1t64
 fdisk
 
 # options: what boards, engines and products add beside the floor.

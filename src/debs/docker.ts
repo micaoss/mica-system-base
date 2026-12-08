@@ -18,7 +18,8 @@
 // each is passed as the build
 // argument MICA_INPUT_<NAME> holding its sha256, readable in the `cache` context
 // at sha256/<sha256>. `build` names the Debian packages the build stage installs;
-// their closure is pinned per architecture as build.<package>.<name> and passed as
+// their closure is pinned per C image architecture as build.<package>.<name> --
+// amd64's for armhf, which is cross-compiled in amd64's image -- and passed as
 // MICA_BUILD_PINS, the space-separated sha256 of each. `sources` names upstream
 // source archives pinned as source.<name>, passed as MICA_SOURCE_<NAME>_VERSION,
 // _URL and _SHA256 for the build to fetch and check. MICA_BUILD_IMAGE is the
@@ -122,7 +123,7 @@ export function buildDebs(context: BuildContext, only: string[] = [], target?: A
       args.push('--build-arg', `${argName('MICA_SOURCE', source)}_VERSION=${version}`, '--build-arg', `${argName('MICA_SOURCE', source)}_URL=${url}`, '--build-arg', `${argName('MICA_SOURCE', source)}_SHA256=${sha256}`)
     }
     if (entry.build.length) {
-      const pins = selectBuild(context.repo, rowsArch, entry.name)
+      const pins = selectBuild(context.repo, imageArch(rowsArch), entry.name)
       for (const tool of entry.build)
         sha(pins, tool, `build package of debs/${entry.name}`)
       args.push('--build-arg', `MICA_BUILD_PINS=${pins.map(row => row.sha256).join(' ')}`)

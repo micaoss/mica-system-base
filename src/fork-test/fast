@@ -1,0 +1,5 @@
+#!/sbin/openrc-run
+description="The fork-delay test: a start that returns at once"
+start() {
+    return 0
+}

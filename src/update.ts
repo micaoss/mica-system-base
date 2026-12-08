@@ -48,7 +48,7 @@ export const UPSTREAM: Record<string, string> = {
   'mica-busybox': 'source.busybox',
   'mica-ca-trust': 'input.ca-certificates',
   'mica-mdev': 'source.busybox',
-  'mica-openrc': 'openrc',
+  'mica-openrc': 'source.openrc',
   'mica-openssh': 'input.openssh-server',
   'mica-ssh': 'input.dropbear-bin',
   'mica-storage-ubi': 'base-files',
@@ -59,6 +59,7 @@ export const UPSTREAM: Record<string, string> = {
   'mica-tzdata': 'input.tzdata',
   'mica-wifi': 'source.wpa-supplicant',
   'mica-wifi-ap': 'source.hostapd',
+  'openrc': 'source.openrc',
 }
 
 // The upstream part of a Debian version: no epoch and no revision.
@@ -109,13 +110,32 @@ export function stanza(index: string, name: string): Map<string, string> {
 
 export interface Pin { version: string, sha256: string, url: string }
 
-// The orig tarball of a source package in a Sources index.
+// The file of a source package in a Sources index whose name is `<name>_<version><suffix>`
+// with one of `suffixes`, the first that it lists.
+function sourceFile(fields: Map<string, string>, name: string, version: string, suffixes: string[], mirror: string): Omit<Pin, 'version'> {
+  const entries = (fields.get('Checksums-Sha256') ?? '').split('\n')
+  for (const suffix of suffixes) {
+    const file = `${name}_${version}${suffix}`
+    const line = entries.find(entry => entry.endsWith(` ${file}`))
+    if (line)
+      return { sha256: line.split(' ')[0]!, url: `${mirror}/${fields.get('Directory')}/${file}` }
+  }
+  fail(`${name} has no ${name}_${version}${suffixes[0]}`)
+}
+
+// The orig tarball of a source package in a Sources index, gzip or xz.
 export function debianSource(index: string, name: string, mirror: string): Pin {
   const fields = stanza(index, name)
   const version = upstreamOf(fields.get('Version') ?? '')
-  const file = `${name}_${version}.orig.tar.gz`
-  const line = (fields.get('Checksums-Sha256') ?? '').split('\n').find(entry => entry.endsWith(` ${file}`)) ?? fail(`${name} has no ${file}`)
-  return { version, sha256: line.split(' ')[0]!, url: `${mirror}/${fields.get('Directory')}/${file}` }
+  return { version, ...sourceFile(fields, name, version, ['.orig.tar.gz', '.orig.tar.xz'], mirror) }
+}
+
+// The Debian tarball of a source package in a Sources index -- its debian/
+// directory, the packaging and the patches -- versioned as the source package.
+export function debianPackaging(index: string, name: string, mirror: string): Pin {
+  const fields = stanza(index, name)
+  const version = (fields.get('Version') ?? '').replace(/^\d+:/, '')
+  return { version, ...sourceFile(fields, name, version, ['.debian.tar.xz'], mirror) }
 }
 
 // The archive a metapackage depends on first, in a Packages index: the cloud kernel
@@ -266,8 +286,14 @@ async function pins(): Promise<void> {
   }
   // The upstream sources.
   const { mirror } = sources()
+  let index: Promise<string> | undefined
+  const debianSources = (): Promise<string> => index ??= fetchIndex(`${mirror}/dists/${suite}/main/source/Sources.xz`)
   const latest: Record<string, () => Promise<Pin>> = {
-    'source.systemd': async () => debianSource(await fetchIndex(`${mirror}/dists/${suite}/main/source/Sources.xz`), 'systemd', mirror),
+    'source.systemd': async () => debianSource(await debianSources(), 'systemd', mirror),
+    // openrc, built from Debian's source (debs/openrc): a trixie update moves the
+    // Debian tarball, and the archive it is held to, input.openrc, with it.
+    'source.openrc': async () => debianSource(await debianSources(), 'openrc', mirror),
+    'source.openrc-debian': async () => debianPackaging(await debianSources(), 'openrc', mirror),
     'source.test-kernel': async () => debianBinary(await fetchIndex(`${mirror}/dists/${suite}/main/binary-amd64/Packages.xz`), 'linux-image-cloud-amd64', mirror),
     'source.bluez': async () => {
       const version = latestListed(await fetchText('https://www.kernel.org/pub/linux/bluetooth/'), 'bluez-', '.tar.xz')

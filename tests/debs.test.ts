@@ -37,7 +37,7 @@ test('armhf takes the amd64 inputs, and its own for its own packages', () => {
   expect(selectInputs(REPO, 'amd64').some(row => row.architecture === 'armhf')).toBe(false)
   const armhf = selectInputs(REPO, 'armhf')
   expect(armhf.filter(row => row.architecture !== 'armhf')).toEqual(selectInputs(REPO, 'amd64'))
-  expect(armhf.filter(row => row.architecture === 'armhf').map(row => row.name).sort()).toEqual(['libdbus-1-3', 'libdbus-1-dev', 'libgio-2.0-dev', 'libglib2.0-0t64', 'openssh-client', 'openssh-server'])
+  expect(armhf.filter(row => row.architecture === 'armhf').map(row => row.name).sort()).toEqual(['libaudit-dev', 'libaudit1', 'libcap-dev', 'libcap-ng-dev', 'libcap2', 'libdbus-1-3', 'libdbus-1-dev', 'libeinfo1', 'libgio-2.0-dev', 'libglib2.0-0t64', 'libpam0g', 'libpam0g-dev', 'libpcre2-dev', 'librc1t64', 'libselinux1', 'libselinux1-dev', 'libsepol-dev', 'openrc', 'openssh-client', 'openssh-server'])
 })
 
 test('an input is pinned for the architectures that build the packages taking it', () => {
@@ -53,7 +53,7 @@ test('an input is pinned for the architectures that build the packages taking it
 describe('the package definitions', () => {
   test('every debs/<package> declares its architectures and has a control template named after it', () => {
     const packages = declared(REPO)
-    expect(packages.map(entry => entry.name)).toEqual(['mica-bluetooth', 'mica-bluetooth-mini', 'mica-busybox', 'mica-ca-trust', 'mica-mdev', 'mica-openrc', 'mica-openssh', 'mica-ssh', 'mica-storage-ubi', 'mica-sudo', 'mica-system', 'mica-systemd', 'mica-systemd-boot', 'mica-tzdata', 'mica-wifi', 'mica-wifi-ap'])
+    expect(packages.map(entry => entry.name)).toEqual(['mica-bluetooth', 'mica-bluetooth-mini', 'mica-busybox', 'mica-ca-trust', 'mica-mdev', 'mica-openrc', 'mica-openssh', 'mica-ssh', 'mica-storage-ubi', 'mica-sudo', 'mica-system', 'mica-systemd', 'mica-systemd-boot', 'mica-tzdata', 'mica-wifi', 'mica-wifi-ap', 'openrc'])
     for (const entry of packages)
       expect(readFileSync(join(REPO, 'debs', entry.name, 'control'), 'utf8')).toStartWith(`Package: ${entry.name}\n`)
     expect(packages.find(entry => entry.name === 'mica-busybox')).toMatchObject({ arches: ['amd64', 'arm64', 'armhf'], inputs: [], build: [], sources: ['busybox'] })

@@ -16,6 +16,7 @@ mica-systemd-boot
 mica-tzdata
 mica-wifi
 mica-wifi-ap
+openrc
 # The Debian packages of locks/upstream.pkgs, pinned for later stages and never in the
 # base root: a row is tagged upstream-<root> for each root it is pinned for.
 upstream-*

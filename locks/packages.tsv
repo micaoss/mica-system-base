@@ -43,7 +43,7 @@ hostname	base
 htop	upstream-htop
 i2c-tools	upstream-i2c-tools
 init-system-helpers	base,mica-system
-insserv	upstream-openrc
+insserv	upstream-insserv
 iperf3	upstream-iperf3
 iproute2	upstream-iproute2
 iputils-ping	upstream-iputils-ping
@@ -79,7 +79,7 @@ libdebconfclient0	base,mica-system
 libdevmapper1.02.1	upstream-dmsetup,upstream-parted
 libdw1t64	upstream-bluez,upstream-libdw1t64
 libedit2	upstream-bind9-dnsutils,upstream-nftables
-libeinfo1	upstream-openrc
+libeinfo1	upstream-libeinfo1,upstream-librc1t64
 libelf1t64	upstream-bluez,upstream-iproute2,upstream-libdw1t64
 libevent-core-2.1-7t64	upstream-tmux
 libexpat1	mica-system
@@ -148,7 +148,7 @@ libpopt0	upstream-gdisk,upstream-rsync
 libproc2-0	upstream-procps
 libprotobuf-c1	upstream-bind9-dnsutils
 libpsl5t64	upstream-curl
-librc1t64	upstream-openrc
+librc1t64	upstream-librc1t64
 libreadline8t64	upstream-bluez,upstream-fdisk,upstream-libreadline8t64,upstream-parted
 librtmp1	upstream-curl
 libsamplerate0	upstream-alsa-utils
@@ -200,7 +200,6 @@ ncurses-base	base
 ncurses-bin	base
 netcat-openbsd	upstream-netcat-openbsd
 nftables	upstream-nftables
-openrc	upstream-openrc
 openssl	upstream-openssl
 openssl-provider-legacy	base,upstream-alsa-utils,upstream-bind9-dnsutils,upstream-bluez,upstream-coreutils,upstream-curl,upstream-i2c-tools,upstream-iperf3,upstream-iproute2,upstream-kmod,upstream-libgssapi-krb5-2,upstream-libssl3t64,upstream-lsof,upstream-openssl,upstream-pciutils,upstream-rsync,upstream-socat,upstream-sudo,upstream-systemd,upstream-systemd-netlogd,upstream-systemd-repart,upstream-systemd-resolved,upstream-systemd-sysv,upstream-systemd-timesyncd,upstream-tcpdump,upstream-udev
 parted	upstream-parted

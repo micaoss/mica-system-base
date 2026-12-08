@@ -29,14 +29,16 @@ export function basePackages(arch: Arch): string[] {
 
 // The inits a product chooses between; the floor carries neither. Each is this
 // repository's packages and the roots of locks/upstream.pkgs whose closure it needs.
+// OpenRC's openrc is built here (debs/openrc); its roots are what it loads beside
+// the floor.
 export const INITS = {
   systemd: {
     packages: ['mica-systemd'],
     roots: ['systemd', 'systemd-sysv', 'udev', 'systemd-resolved', 'systemd-timesyncd', 'systemd-repart', 'systemd-netlogd'],
   },
   openrc: {
-    packages: ['mica-openrc', 'mica-mdev'],
-    roots: ['openrc', 'fdisk'],
+    packages: ['mica-openrc', 'mica-mdev', 'openrc'],
+    roots: ['insserv', 'libeinfo1', 'librc1t64', 'fdisk'],
   },
 } as const
 export type Init = keyof typeof INITS

@@ -4,7 +4,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, expect, test } from 'bun:test'
 import { keepUrls } from '../src/lock.ts'
-import { anchorsDigest, bumped, debianBinary, debianSource, latestListed, nextVersion, stanza, substantive, upstreamOf, withSource, withValue, withVersion } from '../src/update.ts'
+import { anchorsDigest, bumped, debianBinary, debianPackaging, debianSource, latestListed, nextVersion, stanza, substantive, upstreamOf, withSource, withValue, withVersion } from '../src/update.ts'
 import { run, workdir } from './fixture.ts'
 
 const work = workdir('update')
@@ -86,6 +86,14 @@ Checksums-Sha256:
  ${'b'.repeat(64)} 200000 systemd_257.14-1~deb13u1.debian.tar.xz
 Directory: pool/main/s/systemd
 
+Package: openrc
+Version: 0.56-1
+Checksums-Sha256:
+ ${'1'.repeat(64)} 2000 openrc_0.56-1.dsc
+ ${'2'.repeat(64)} 300000 openrc_0.56.orig.tar.xz
+ ${'3'.repeat(64)} 20000 openrc_0.56-1.debian.tar.xz
+Directory: pool/main/o/openrc
+
 `
 
 const PACKAGES = `Package: linux-image-cloud-amd64
@@ -108,6 +116,12 @@ test('systemd\'s orig tarball and the cloud kernel are read from the snapshot\'s
     url: `${MIRROR}/pool/main/l/linux-signed-amd64/linux-image-6.12.110+deb13-cloud-amd64_6.12.110-1_amd64.deb`,
   })
   expect(() => stanza(SOURCES, 'udev')).toThrow('the index has no udev')
+})
+
+test('openrc\'s xz orig tarball and its Debian tarball are read from the Sources index', () => {
+  expect(debianSource(SOURCES, 'openrc', MIRROR)).toEqual({ version: '0.56', sha256: '2'.repeat(64), url: `${MIRROR}/pool/main/o/openrc/openrc_0.56.orig.tar.xz` })
+  expect(debianPackaging(SOURCES, 'openrc', MIRROR)).toEqual({ version: '0.56-1', sha256: '3'.repeat(64), url: `${MIRROR}/pool/main/o/openrc/openrc_0.56-1.debian.tar.xz` })
+  expect(debianPackaging(SOURCES, 'systemd', MIRROR)).toEqual({ version: '257.14-1~deb13u1', sha256: 'b'.repeat(64), url: `${MIRROR}/pool/main/s/systemd/systemd_257.14-1~deb13u1.debian.tar.xz` })
 })
 
 test('a source row, a recorded value and a control template are rewritten in place', () => {

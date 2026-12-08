@@ -141,6 +141,10 @@ jobs:
         run: bun src/container.ts rootfs --arch ${{ matrix.arch }} --init systemd
       - name: The floor with mica-openrc
         run: bun src/container.ts rootfs --arch ${{ matrix.arch }} --init openrc
+      # openrc-run of that root, built here, survives a delay in its parent after fork
+      # that hangs Debian's (src/fork-test); armhf's under the runner's binfmt.
+      - name: openrc-run survives the fork delay
+        run: bun src/container.ts fork-test --arch ${{ matrix.arch }}
       # Under QEMU, with the Debian kernel the lock pins for it: the OpenRC root boots,
       # lays out DATA, confirms its deployment through the health gate and shuts down.
       - name: The OpenRC root boots (x64)

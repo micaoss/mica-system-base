@@ -1,0 +1,19 @@
+# mica-inputs v1
+package openrc
+source input.libaudit-dev
+source input.libaudit1
+source input.libcap-dev
+source input.libcap-ng-dev
+source input.libcap2
+source input.libeinfo1
+source input.libpam0g
+source input.libpam0g-dev
+source input.libpcre2-dev
+source input.librc1t64
+source input.libselinux1
+source input.libselinux1-dev
+source input.libsepol-dev
+source input.openrc
+source build.openrc.*
+source source.openrc
+source source.openrc-debian
